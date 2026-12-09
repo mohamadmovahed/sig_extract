@@ -26,19 +26,20 @@ std::FILE* open_file_rb(const std::filesystem::path& p) {
 
 // Downsample `src` of length `src_n` to `dst_n` using peak-hold so narrowband signals stay visible
 std::vector<float> downsample_peak_hold(const std::vector<float>& src, int dst_n) {
-    const int src_n = static_cast<int>(src.size());
-    if (dst_n <= 0 || dst_n >= src_n) {
+    const size_t src_n = src.size();
+    if (dst_n <= 0 || static_cast<size_t>(dst_n) >= src_n) {
         return src;
     }
-    std::vector<float> dst(static_cast<size_t>(dst_n), -200.0f);
-    for (int i = 0; i < dst_n; ++i) {
-        const int b0 = (i * src_n) / dst_n;
-        const int b1 = std::max(b0 + 1, ((i + 1) * src_n) / dst_n);
-        float mx = src[static_cast<size_t>(b0)];
-        for (int b = b0 + 1; b < b1 && b < src_n; ++b) {
-            if (src[static_cast<size_t>(b)] > mx) mx = src[static_cast<size_t>(b)];
+    const size_t out_n = static_cast<size_t>(dst_n);
+    std::vector<float> dst(out_n, -200.0f);
+    for (size_t i = 0; i < out_n; ++i) {
+        const size_t b0 = (static_cast<uint64_t>(i) * src_n) / out_n;
+        const size_t b1 = std::max<size_t>(b0 + 1, (static_cast<uint64_t>(i + 1) * src_n) / out_n);
+        float mx = src[b0];
+        for (size_t b = b0 + 1; b < b1 && b < src_n; ++b) {
+            if (src[b] > mx) mx = src[b];
         }
-        dst[static_cast<size_t>(i)] = mx;
+        dst[i] = mx;
     }
     return dst;
 }
@@ -60,8 +61,10 @@ bool compute_chunk_spectrum(
         err = "Invalid channel (must be 0, 1, or 2).";
         return false;
     }
-    fft_size = std::clamp(fft_size, 256, 32768);
+    fft_size = std::clamp(fft_size, 256, 1048576);
     num_rows = std::clamp(num_rows, 1, 256);
+    out_psd_bins = std::clamp(out_psd_bins, 64, 32768);
+    out_wf_bins = std::clamp(out_wf_bins, 64, 2048);
 
     ChunkStreamReader reader;
     if (!reader.open(chunk_paths, err)) {
@@ -83,7 +86,12 @@ bool compute_chunk_spectrum(
     }
 
     const uint64_t avail_rows = (total_frames - start_frame) / static_cast<uint64_t>(fft_size);
-    const int actual_rows = static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(num_rows), avail_rows));
+    // Keep total preview read bounded (~4M frames / ~48 MB) so 256k-1M FFT stays fast
+    constexpr uint64_t kMaxPreviewFrames = 4ULL * 1024ULL * 1024ULL;
+    const uint64_t budget_rows = std::max<uint64_t>(1, kMaxPreviewFrames / static_cast<uint64_t>(fft_size));
+    const int actual_rows = static_cast<int>(std::min<uint64_t>(
+        std::min<uint64_t>(static_cast<uint64_t>(num_rows), avail_rows),
+        budget_rows));
     if (actual_rows <= 0) {
         err = "Not enough samples at selected start time for FFT.";
         return false;
@@ -193,7 +201,7 @@ bool compute_chunk_spectrum(
 
     result.sample_rate = input_sample_rate;
     result.start_sec = static_cast<double>(start_frame) / input_sample_rate;
-    result.span_sec = static_cast<double>(rows_done * fft_size) / input_sample_rate;
+    result.span_sec = (static_cast<double>(rows_done) * static_cast<double>(fft_size)) / input_sample_rate;
     result.channel = channel;
     result.fft_size = fft_size;
     result.psd_db = downsample_peak_hold(psd_full, out_psd_bins);
@@ -224,7 +232,20 @@ bool compute_output_spectrum(
     int out_psd_bins,
     SpectrumResult& result,
     std::string& err) {
-    fft_size = std::clamp(fft_size, 256, 32768);
+    fft_size = std::clamp(fft_size, 256, 1048576);
+    out_psd_bins = std::clamp(out_psd_bins, 64, 32768);
+
+    // Gracefully reduce FFT size if output file is shorter than requested FFT window
+    std::error_code ec;
+    const uint64_t file_bytes = std::filesystem::file_size(file_path, ec);
+    const uint64_t bytes_per_sample = (format == OutputFormat::CF32) ? 8ULL : 4ULL;
+    if (!ec && file_bytes >= bytes_per_sample * 256ULL) {
+        const uint64_t file_samples = file_bytes / bytes_per_sample;
+        while (fft_size > 256 && static_cast<uint64_t>(fft_size) > file_samples) {
+            fft_size /= 2;
+        }
+    }
+
     std::FILE* fp = open_file_rb(file_path);
     if (!fp) {
         err = "Failed to open output file for spectrum preview: " + file_path.string();
@@ -253,7 +274,9 @@ bool compute_output_spectrum(
     std::vector<float> mag_sq(static_cast<size_t>(fft_size));
     std::vector<double> avg_power(static_cast<size_t>(fft_size), 0.0);
 
-    const int max_rows = 32;
+    constexpr uint64_t kMaxOutPreviewSamples = 4ULL * 1024ULL * 1024ULL;
+    const int max_rows = static_cast<int>(std::clamp<uint64_t>(
+        kMaxOutPreviewSamples / static_cast<uint64_t>(fft_size), 1ULL, 32ULL));
     const int half = fft_size / 2;
     int rows_done = 0;
 
@@ -321,7 +344,7 @@ bool compute_output_spectrum(
 
     result.sample_rate = sample_rate;
     result.start_sec = 0.0;
-    result.span_sec = static_cast<double>(rows_done * fft_size) / sample_rate;
+    result.span_sec = (static_cast<double>(rows_done) * static_cast<double>(fft_size)) / sample_rate;
     result.fft_size = fft_size;
     result.psd_db = downsample_peak_hold(psd_full, out_psd_bins);
     result.psd_bins = static_cast<int>(result.psd_db.size());

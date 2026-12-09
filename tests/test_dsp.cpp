@@ -254,6 +254,10 @@ bool test_ddc_integer_and_fractional_extraction(const fs::path& tmp_root) {
         CHECK(!p.plan().uses_fractional_resampler, "1 MHz from 64 MHz should bypass fractional resampler");
         CHECK(writer.finalize(p.plan(), chunks, err), "Finalize failed: " + err);
         CHECK(stats.out_samples_written == 15000, "Exact sample count mismatch for 1 MHz");
+        CHECK(writer.data_path().filename().string() == "out_int_1m.cf32.sigmf-data",
+              "Expected .cf32.sigmf-data suffix, got: " + writer.data_path().filename().string());
+        CHECK(writer.meta_path().filename().string() == "out_int_1m.cf32.sigmf-meta",
+              "Expected .cf32.sigmf-meta suffix, got: " + writer.meta_path().filename().string());
         CHECK(fs::exists(writer.data_path()) && fs::exists(writer.meta_path()), "SigMF files missing");
 
         // Read back cf32 and verify tone frequency & SFDR
@@ -288,13 +292,16 @@ bool test_ddc_integer_and_fractional_extraction(const fs::path& tmp_root) {
         cfg.duration_sec = 0.015; // 36,000 samples
 
         OutputConfig out_cfg;
-        out_cfg.output_path = tmp_root / "out_frac_2p4m.ci16";
+        // Intentionally pass wrong extension (.cf32) with CI16 format to verify automatic suffix correction
+        out_cfg.output_path = tmp_root / "out_frac_2p4m.cf32";
         out_cfg.format = OutputFormat::CI16;
         out_cfg.write_sigmf = false;
 
         OutputWriter writer;
         std::string err;
         CHECK(writer.open(out_cfg, cfg, err), "Writer open failed: " + err);
+        CHECK(writer.data_path().filename().string() == "out_frac_2p4m.ci16",
+              "Expected automatic .ci16 suffix, got: " + writer.data_path().filename().string());
         ExtractProgress stats;
         CHECK(run_extraction(chunks, cfg, writer, nullptr, nullptr, stats, err), "Fractional 2.4M extraction failed: " + err);
 
@@ -380,22 +387,31 @@ bool test_ddc_integer_and_fractional_extraction(const fs::path& tmp_root) {
         CHECK(std::abs(f_est - 6000.0) < 200.0, "48 kHz narrowband fractional peak mismatch");
     }
 
-    // --- Case 4: Spectrum & Waterfall Analyzer on unaligned chunks ---
+    // --- Case 4: High-resolution Spectrum & Waterfall Analyzer (up to 1M FFT) on unaligned chunks ---
     {
         SpectrumResult sres;
         std::string err;
-        CHECK(compute_chunk_spectrum(chunks, 1, fs, 0.005, 4096, 32, 1024, 512, sres, err),
-              "Spectrum failed: " + err);
-        CHECK(sres.psd_bins == 1024 && sres.waterfall_rows == 32 && sres.waterfall_bins == 512,
-              "Spectrum dimensions mismatch");
-        // Verify a strong peak exists near +12.25 MHz (bin ~ (12.25 + 32) / 64 * 1024 = 708)
-        int expected_bin = static_cast<int>(std::llround(((12.25 + 32.0) / 64.0) * 1024.0));
+        CHECK(compute_chunk_spectrum(chunks, 1, fs, 0.002, 262144, 48, 16384, 1024, sres, err),
+              "High-res 262144 FFT spectrum failed: " + err);
+        CHECK(sres.fft_size == 262144 && sres.psd_bins == 16384 && sres.waterfall_bins == 1024,
+              "High-res spectrum dimensions mismatch");
+        int expected_bin = static_cast<int>(std::llround(((12.25 + 32.0) / 64.0) * 16384.0));
         float local_max = -200.0f;
         for (int b = expected_bin - 3; b <= expected_bin + 3; ++b) {
             local_max = std::max(local_max, sres.psd_db[static_cast<size_t>(b)]);
         }
-        std::cout << "  [Case 4: Spectrum preview] +12.25 MHz peak=" << local_max << " dBFS\n";
-        CHECK(local_max > -20.0f, "Expected strong tone peak in spectrum preview");
+        std::cout << "  [Case 4: 262k FFT Spectrum preview] +12.25 MHz peak=" << local_max
+                  << " dBFS (rows=" << sres.waterfall_rows << ")\n";
+        CHECK(local_max > -20.0f, "Expected strong tone peak in 262k FFT spectrum preview");
+
+        // Also test 1M FFT (1,048,576 points) on the 1.6M-frame capture
+        SpectrumResult sres_1m;
+        CHECK(compute_chunk_spectrum(chunks, 1, fs, 0.0, 1048576, 48, 16384, 1024, sres_1m, err),
+              "1M FFT spectrum failed: " + err);
+        CHECK(sres_1m.fft_size == 1048576 && sres_1m.waterfall_rows == 1,
+              "1M FFT dimensions mismatch");
+        std::cout << "  [Case 4b: 1M FFT Spectrum preview] FFT=" << sres_1m.fft_size
+                  << ", RBW=" << (fs / sres_1m.fft_size) << " Hz\n";
     }
 
     std::cout << "  [PASS] Integer, fractional, SigMF, ci16, and spectrum tests passed.\n";

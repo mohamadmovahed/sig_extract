@@ -212,10 +212,16 @@
             <button data-ch="2">Ch 2</button>
           </div>
           <select id="fftSize" style="width:auto; padding:4px 6px; font-size:12px;">
-            <option value="2048">FFT 2048</option>
-            <option value="4096" selected>FFT 4096</option>
-            <option value="8192">FFT 8192</option>
-            <option value="16384">FFT 16384</option>
+            <option value="2048">FFT 2k</option>
+            <option value="4096" selected>FFT 4k</option>
+            <option value="8192">FFT 8k</option>
+            <option value="16384">FFT 16k</option>
+            <option value="32768">FFT 32k</option>
+            <option value="65536">FFT 64k</option>
+            <option value="131072">FFT 128k</option>
+            <option value="262144">FFT 256k</option>
+            <option value="524288">FFT 512k</option>
+            <option value="1048576">FFT 1M</option>
           </select>
           <button id="btnResetZoom" style="padding:4px 8px; font-size:12px;">Reset Zoom</button>
           <button class="primary" id="btnRefreshSpec" style="padding:4px 10px; font-size:12px;">Refresh</button>
@@ -418,6 +424,23 @@ const COLORMAP = (() => {
   return lut;
 })();
 
+function formatSuffix(fmt) {
+  switch (fmt) {
+    case 'ci16': return '.ci16';
+    case 'sigmf-cf32': return '.cf32.sigmf-data';
+    case 'sigmf-ci16': return '.ci16.sigmf-data';
+    case 'cf32':
+    default: return '.cf32';
+  }
+}
+
+function applyFormatSuffix(path, fmt) {
+  const trimmed = (path || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed.replace(/(?:\.(?:cf32|fc32|ci16|sc16|cs16))?(?:\.sigmf-(?:data|meta)|\.sigmf)?$/i, '');
+  return stripped + formatSuffix(fmt);
+}
+
 function fmtBytes(b) {
   if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GiB';
   if (b >= 1048576) return (b / 1048576).toFixed(2) + ' MiB';
@@ -525,7 +548,7 @@ async function loadChunks() {
     if (!$('outputPath').value.trim()) {
       const sep = state.isWindows ? '\\' : '/';
       const base = input_path.replace(/[\\/]+$/, '');
-      $('outputPath').value = base + sep + 'extracted_ch0.cf32';
+      $('outputPath').value = base + sep + `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
     }
     updateCliPreview();
     await refreshSpectrum();
@@ -553,8 +576,8 @@ async function refreshSpectrum() {
       start_sec,
       fft_size,
       num_rows: 48,
-      psd_bins: 1024,
-      wf_bins: 512
+      psd_bins: Math.min(fft_size, 16384),
+      wf_bins: Math.min(fft_size, 1024)
     });
     if (!res.ok) {
       showMsg('inputMsg', res.error || 'Spectrum error.', true);
@@ -753,7 +776,12 @@ function drawSpectrum() {
   ctx.fillText('dBFS', 4, PAD_T + 10);
   ctx.fillText('WF', 14, wfY + 14);
 
-  $('hudBand').textContent = `Band: ${offMHz >= 0 ? '+' : ''}${offMHz.toFixed(4)} MHz | BW: ${bwMHz.toFixed(4)} MHz | Fs_out: ${outRateMHz.toFixed(4)} MHz`;
+  let rbwTxt = '';
+  if (state.spec && state.spec.fft_size > 0) {
+    const rbwHz = state.spec.sample_rate / state.spec.fft_size;
+    rbwTxt = ' | RBW: ' + (rbwHz >= 1000 ? (rbwHz / 1000).toFixed(2) + ' kHz' : rbwHz.toFixed(1) + ' Hz');
+  }
+  $('hudBand').textContent = `Band: ${offMHz >= 0 ? '+' : ''}${offMHz.toFixed(4)} MHz | BW: ${bwMHz.toFixed(4)} MHz | Fs_out: ${outRateMHz.toFixed(4)} MHz${rbwTxt}`;
 }
 
 // Mouse interaction on spectrum canvas
@@ -860,7 +888,7 @@ $('specCanvas').addEventListener('wheel', (evt) => {
   const halfFs = fsMHz * 0.5;
   const cursorF = xToFreq(x, W);
   const factor = evt.deltaY > 0 ? 1.25 : 0.8;
-  let newSpan = Math.min(fsMHz, Math.max(0.05, (state.viewMaxMHz - state.viewMinMHz) * factor));
+  let newSpan = Math.min(fsMHz, Math.max(0.002, (state.viewMaxMHz - state.viewMinMHz) * factor));
   const rel = (cursorF - state.viewMinMHz) / (state.viewMaxMHz - state.viewMinMHz);
   let mn = cursorF - rel * newSpan;
   let mx = mn + newSpan;
@@ -876,6 +904,10 @@ $('chGroup').addEventListener('click', (e) => {
   if (e.target.tagName !== 'BUTTON') return;
   state.channel = parseInt(e.target.dataset.ch, 10);
   $('chGroup').querySelectorAll('button').forEach(b => b.classList.toggle('active', b === e.target));
+  const curOut = $('outputPath').value;
+  if (/extracted_ch[0-2](?:\.[^\\/]+)?$/i.test(curOut)) {
+    $('outputPath').value = curOut.replace(/extracted_ch[0-2]/i, `extracted_ch${state.channel}`);
+  }
   updateCliPreview();
   refreshSpectrum();
 });
@@ -908,6 +940,13 @@ $('btnToggleChunks').addEventListener('click', () => {
   const open = cl.style.display === 'block';
   cl.style.display = open ? 'none' : 'block';
   $('btnToggleChunks').textContent = open ? 'Show Chunk List' : 'Hide Chunk List';
+});
+$('outFormat').addEventListener('change', () => {
+  const cur = $('outputPath').value.trim();
+  if (cur) {
+    $('outputPath').value = applyFormatSuffix(cur, $('outFormat').value);
+  }
+  updateCliPreview();
 });
 ['inputPath','inputPattern','inputFsMHz','offsetMHz','bwMHz','outRateMHz','startSec','durationSec','outFormat','gainDb','rfFreqMHz','outputPath']
   .forEach(id => $(id).addEventListener('input', () => { updateCliPreview(); drawSpectrum(); }));
@@ -994,10 +1033,11 @@ async function pollStatus() {
 
 async function loadOutputSpectrum() {
   try {
-    const res = await apiGet('/api/output_spectrum');
+    const fftSize = parseInt($('fftSize').value, 10) || 16384;
+    const res = await apiGet('/api/output_spectrum?fft_size=' + encodeURIComponent(fftSize));
     if (!res.ok) return;
     $('outSpecWrap').style.display = 'block';
-    $('outSpecInfo').textContent = `Fs_out = ${(res.sample_rate / 1e6).toFixed(4)} MSPS`;
+    $('outSpecInfo').textContent = `Fs_out = ${(res.sample_rate / 1e6).toFixed(4)} MSPS | FFT ${res.fft_size || fftSize}`;
     const c = $('outCanvas');
     const ctx = c.getContext('2d');
     const W = c.width, H = c.height;
@@ -1098,7 +1138,7 @@ $('btnSelectDir').addEventListener('click', () => {
     } else {
       const sep = state.isWindows ? '\\' : '/';
       const clean = p.replace(/[\\/]+$/, '');
-      $('outputPath').value = clean + sep + `extracted_ch${state.channel}.${$('outFormat').value.includes('ci16') ? 'ci16' : 'cf32'}`;
+      $('outputPath').value = clean + sep + `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
       updateCliPreview();
     }
   }

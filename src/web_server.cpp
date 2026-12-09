@@ -387,8 +387,8 @@ HttpResponse handle_spectrum(const std::string& body) {
     const double start_sec = obj.get_number("start_sec", 0.0);
     const int fft_size = obj.get_int("fft_size", 4096);
     const int num_rows = obj.get_int("num_rows", 48);
-    const int psd_bins = obj.get_int("psd_bins", 1024);
-    const int wf_bins = obj.get_int("wf_bins", 512);
+    const int psd_bins = obj.get_int("psd_bins", std::min(fft_size, 16384));
+    const int wf_bins = obj.get_int("wf_bins", std::min(fft_size, 1024));
 
     SpectrumResult res;
     std::string err;
@@ -566,7 +566,7 @@ HttpResponse handle_cancel() {
     return HttpResponse{200, "application/json; charset=utf-8", "{\"ok\":true}"};
 }
 
-HttpResponse handle_output_spectrum() {
+HttpResponse handle_output_spectrum(const std::string& query) {
     std::filesystem::path data_path;
     OutputFormat fmt;
     double fs = 0.0;
@@ -580,9 +580,16 @@ HttpResponse handle_output_spectrum() {
         fs = g_job.output_sample_rate;
     }
 
+    int req_fft = 16384;
+    const std::string fft_param = get_query_param(query, "fft_size");
+    if (!fft_param.empty()) {
+        req_fft = std::atoi(fft_param.c_str());
+    }
+    const int psd_bins = std::min(std::max(req_fft, 256), 16384);
+
     SpectrumResult res;
     std::string err;
-    if (!compute_output_spectrum(data_path, fmt, fs, 4096, 1024, res, err)) {
+    if (!compute_output_spectrum(data_path, fmt, fs, req_fft, psd_bins, res, err)) {
         return json_error(400, err);
     }
 
@@ -590,6 +597,7 @@ HttpResponse handle_output_spectrum() {
     oss << std::fixed << std::setprecision(2);
     oss << "{\"ok\":true,"
         << "\"sample_rate\":" << std::setprecision(6) << res.sample_rate << ","
+        << "\"fft_size\":" << res.fft_size << ","
         << "\"psd_bins\":" << res.psd_bins << ","
         << "\"min_db\":" << std::setprecision(2) << res.min_db << ","
         << "\"max_db\":" << res.max_db << ","
@@ -638,7 +646,7 @@ void handle_client(SocketType client_sock) {
     } else if (req.method == "POST" && req.path == "/api/cancel") {
         res = handle_cancel();
     } else if (req.method == "GET" && req.path == "/api/output_spectrum") {
-        res = handle_output_spectrum();
+        res = handle_output_spectrum(req.query);
     } else {
         res = json_error(404, "Not found: " + req.path);
     }

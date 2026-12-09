@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -60,9 +61,34 @@ std::string utc_iso8601_now() {
     return std::string(buf);
 }
 
-bool ends_with(const std::string& str, const std::string& suffix) {
+bool ends_with_icase(const std::string& str, const std::string& suffix) {
     if (suffix.size() > str.size()) return false;
-    return std::equal(suffix.rbegin(), suffix.rend(), str.rbegin());
+    const size_t off = str.size() - suffix.size();
+    for (size_t i = 0; i < suffix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(str[off + i])) !=
+            std::tolower(static_cast<unsigned char>(suffix[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string strip_known_suffixes(std::string p) {
+    static const char* kSigmfSufs[] = {".sigmf-data", ".sigmf-meta", ".sigmf"};
+    for (const char* suf : kSigmfSufs) {
+        if (ends_with_icase(p, suf)) {
+            p.resize(p.size() - std::strlen(suf));
+            break;
+        }
+    }
+    static const char* kSampleSufs[] = {".cf32", ".fc32", ".ci16", ".sc16", ".cs16"};
+    for (const char* suf : kSampleSufs) {
+        if (ends_with_icase(p, suf)) {
+            p.resize(p.size() - std::strlen(suf));
+            break;
+        }
+    }
+    return p;
 }
 
 } // namespace
@@ -126,17 +152,14 @@ bool OutputWriter::open(const OutputConfig& out_cfg, const DspConfig& dsp_cfg, s
         return false;
     }
 
+    const std::string sample_ext = (out_cfg_.format == OutputFormat::CF32) ? ".cf32" : ".ci16";
+    const std::string base = strip_known_suffixes(out_cfg_.output_path.string());
+
     if (out_cfg_.write_sigmf) {
-        std::string p = out_cfg_.output_path.string();
-        if (ends_with(p, ".sigmf-data")) {
-            p.resize(p.size() - std::string(".sigmf-data").size());
-        } else if (ends_with(p, ".sigmf-meta")) {
-            p.resize(p.size() - std::string(".sigmf-meta").size());
-        }
-        data_path_ = std::filesystem::path(p + ".sigmf-data");
-        meta_path_ = std::filesystem::path(p + ".sigmf-meta");
+        data_path_ = std::filesystem::path(base + sample_ext + ".sigmf-data");
+        meta_path_ = std::filesystem::path(base + sample_ext + ".sigmf-meta");
     } else {
-        data_path_ = out_cfg_.output_path;
+        data_path_ = std::filesystem::path(base + sample_ext);
         meta_path_.clear();
     }
 
