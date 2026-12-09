@@ -1,0 +1,128 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (WS2016 Portable)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 (VOLK + FFTW3f)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-volk
+            mingw-w64-ucrt-x86_64-fftw
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSIG_EXTRACT_PORTABLE_X64=ON
+          cmake --build build
+
+      - name: Run DSP Verification Tests
+        run: |
+          ctest --test-dir build --output-on-failure --verbose
+
+      - name: Bundle Portable Windows Release
+        run: |
+          PKG_DIR="dist/sig_extract-windows-x64"
+          mkdir -p "$PKG_DIR"
+          cp build/sig_extract.exe "$PKG_DIR/"
+          cp scripts/start_ui.bat "$PKG_DIR/"
+          cp README.md "$PKG_DIR/"
+
+          # Bundle every required MSYS2 UCRT64 DLL (volk, fftw3f, etc.)
+          ldd build/sig_extract.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | while read -r dll; do
+            echo "Bundling DLL: $dll"
+            cp "$dll" "$PKG_DIR/"
+          done
+
+          # Verify zero missing DLLs under a clean Windows-only PATH (simulating WS2016)
+          PATH="/c/Windows/System32:/c/Windows" "$PKG_DIR/sig_extract.exe" --help | head -n 5
+
+          ls -lh "$PKG_DIR"
+
+      - name: Create Release Zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/sig_extract-windows-x64/*" -DestinationPath "dist/sig_extract-windows-x64.zip" -Force
+
+      - name: Upload Windows Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sig_extract-windows-x64
+          path: dist/sig_extract-windows-x64.zip
+
+  build-linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake ninja-build pkg-config libvolk-dev libfftw3-dev
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Run DSP Verification Tests
+        run: |
+          ctest --test-dir build --output-on-failure --verbose
+
+      - name: Package Linux Binary
+        run: |
+          mkdir -p dist/sig_extract-linux-x64
+          cp build/sig_extract README.md dist/sig_extract-linux-x64/
+          tar -C dist -czf dist/sig_extract-linux-x64.tar.gz sig_extract-linux-x64
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sig_extract-linux-x64
+          path: dist/sig_extract-linux-x64.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/sig_extract-windows-x64/sig_extract-windows-x64.zip
+            release-assets/sig_extract-linux-x64/sig_extract-linux-x64.tar.gz

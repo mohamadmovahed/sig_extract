@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>sig_extract — 3-Channel 64 MSPS Subband Extractor</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c222b;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #38bdf8;
+    --accent2: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 13px;
+    line-height: 1.45;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 10px;
+    background: rgba(56, 189, 248, 0.15); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--accent2); border-color: rgba(34, 197, 94, 0.35); }
+  .badge-warn { background: rgba(245, 158, 11, 0.15); color: var(--warn); border-color: rgba(245, 158, 11, 0.35); }
+  .container { max-width: 1460px; margin: 0 auto; padding: 14px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px;
+  }
+  .card-title {
+    font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--muted); margin: 0 0 10px 0; display: flex; align-items: center; justify-content: space-between;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .grid-main { display: grid; grid-template-columns: 1.65fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 1080px) { .grid-main { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 120px; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 500; }
+  input[type="text"], input[type="number"], select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 6px 8px; font-size: 13px; font-family: var(--mono);
+    outline: none; width: 100%;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 5px; padding: 6px 12px; font-size: 13px; font-weight: 500;
+    cursor: pointer; transition: background 0.12s, border-color 0.12s; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: #262e3a; border-color: #485260; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #0369a1; }
+  button.success { background: #16a34a; border-color: #22c55e; color: #fff; }
+  button.success:hover:not(:disabled) { background: #15803d; }
+  button.danger { background: #dc2626; border-color: #ef4444; color: #fff; }
+  button.danger:hover:not(:disabled) { background: #b91c1c; }
+  .btn-group { display: inline-flex; border-radius: 5px; overflow: hidden; border: 1px solid var(--border); }
+  .btn-group button { border: none; border-radius: 0; border-right: 1px solid var(--border); padding: 5px 12px; }
+  .btn-group button:last-child { border-right: none; }
+  .btn-group button.active { background: #0284c7; color: #fff; }
+  .chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+  .chip {
+    font-size: 11px; font-family: var(--mono); padding: 2px 7px; border-radius: 4px;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .summary-bar {
+    display: flex; gap: 16px; flex-wrap: wrap; align-items: center;
+    margin-top: 10px; padding: 8px 10px; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 12px;
+  }
+  .summary-bar span b { color: var(--accent); }
+  .canvas-wrap {
+    position: relative; background: #070a0f; border: 1px solid var(--border);
+    border-radius: 6px; overflow: hidden; user-select: none;
+  }
+  canvas { display: block; width: 100%; cursor: crosshair; }
+  .canvas-hud {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    padding: 6px 10px; background: var(--panel2); border-top: 1px solid var(--border);
+  }
+  .scrubber { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .scrubber input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .progress-outer {
+    width: 100%; height: 14px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 7px; overflow: hidden; margin: 8px 0;
+  }
+  .progress-inner {
+    height: 100%; width: 0%; background: linear-gradient(90deg, #0284c7, #22c55e);
+    transition: width 0.15s linear;
+  }
+  .cli-box {
+    font-family: var(--mono); font-size: 11px; background: var(--bg); color: #a5d6ff;
+    border: 1px solid var(--border); border-radius: 5px; padding: 8px;
+    word-break: break-all; margin-top: 6px;
+  }
+  .msg { padding: 8px 10px; border-radius: 5px; margin-top: 8px; font-size: 12px; display: none; }
+  .msg.err { display: block; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
+  .msg.ok { display: block; background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #86efac; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chunk-list {
+    max-height: 110px; overflow-y: auto; margin-top: 8px; font-family: var(--mono); font-size: 11px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px;
+    display: none;
+  }
+  .chunk-row { display: flex; justify-content: space-between; padding: 1px 0; border-bottom: 1px solid #1c2128; }
+  /* Modal for directory browser */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+    display: none; align-items: center; justify-content: center; z-index: 100;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: min(680px, 92vw); max-height: 82vh; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-hdr {
+    padding: 10px 14px; background: var(--panel2); border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; font-weight: 600;
+  }
+  .modal-body { padding: 10px 14px; overflow-y: auto; flex: 1; }
+  .modal-ftr {
+    padding: 10px 14px; background: var(--panel2); border-top: 1px solid var(--border);
+    display: flex; justify-content: flex-end; gap: 8px;
+  }
+  .dir-item {
+    display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 4px;
+    cursor: pointer; font-family: var(--mono); font-size: 12px;
+  }
+  .dir-item:hover { background: var(--panel2); }
+  .dir-item.folder { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <span>sig_extract</span>
+    <span class="badge">3-Ch 64 MSPS Interleaved ci16</span>
+    <span class="badge badge-ok">VOLK + FFTW3f</span>
+  </h1>
+  <div style="font-family: var(--mono); font-size: 11px; color: var(--muted);">
+    Seamless multi-chunk stitching &bull; Fractional resampling &bull; cf32 / ci16 / SigMF
+  </div>
+</header>
+
+<div class="container">
+  <!-- Input Chunk Source -->
+  <div class="card">
+    <div class="card-title">
+      <span>1. Input Chunk Files</span>
+      <button id="btnToggleChunks" style="font-size:11px; padding:2px 8px;">Show Chunk List</button>
+    </div>
+    <div class="row">
+      <div class="field" style="flex: 3.5; min-width: 260px;">
+        <label>Chunk Directory or File Path (on server)</label>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="inputPath" placeholder="e.g. D:\captures\session1  or  /data/capture">
+          <button id="btnBrowseInput">Browse...</button>
+        </div>
+      </div>
+      <div class="field" style="flex: 1; min-width: 120px;">
+        <label>Filename Filter (optional)</label>
+        <input type="text" id="inputPattern" placeholder="e.g. *.bin">
+      </div>
+      <div class="field" style="flex: 0.8; min-width: 110px;">
+        <label>Input Rate (MHz)</label>
+        <input type="number" id="inputFsMHz" value="64" step="0.001" min="0.001">
+      </div>
+      <div>
+        <button class="primary" id="btnLoadChunks">Load Chunks</button>
+      </div>
+    </div>
+
+    <div class="summary-bar" id="chunkSummary">
+      <span>Status: <b id="sumStatus">Not loaded</b></span>
+      <span>Chunks: <b id="sumCount">-</b></span>
+      <span>Total Size: <b id="sumSize">-</b></span>
+      <span>Total Duration: <b id="sumDur">-</b></span>
+      <span id="sumAlignWrap"></span>
+    </div>
+    <div class="chunk-list" id="chunkList"></div>
+    <div class="msg" id="inputMsg"></div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div class="grid-main">
+    <!-- Left: Interactive Spectrum + Waterfall -->
+    <div class="card">
+      <div class="card-title">
+        <span>2. Interactive Spectrum &amp; Subband Selector</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <div class="btn-group" id="chGroup">
+            <button data-ch="0" class="active">Ch 0</button>
+            <button data-ch="1">Ch 1</button>
+            <button data-ch="2">Ch 2</button>
+          </div>
+          <select id="fftSize" style="width:auto; padding:4px 6px; font-size:12px;">
+            <option value="2048">FFT 2048</option>
+            <option value="4096" selected>FFT 4096</option>
+            <option value="8192">FFT 8192</option>
+            <option value="16384">FFT 16384</option>
+          </select>
+          <button id="btnResetZoom" style="padding:4px 8px; font-size:12px;">Reset Zoom</button>
+          <button class="primary" id="btnRefreshSpec" style="padding:4px 10px; font-size:12px;">Refresh</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="specCanvas" width="960" height="440"></canvas>
+        <div class="canvas-hud">
+          <span id="hudCursor">Drag on spectrum to select subband &bull; Drag edges to resize &bull; Wheel to zoom</span>
+          <span id="hudBand" style="color: var(--accent);">Band: 0.000 MHz (BW 1.000 MHz)</span>
+        </div>
+      </div>
+
+      <div class="scrubber">
+        <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Preview Time (s):</span>
+        <input type="range" id="timeSlider" min="0" max="10" step="0.01" value="0">
+        <input type="number" id="previewTime" value="0" step="0.1" min="0" style="width:92px;">
+        <button id="btnCopyStart" title="Copy preview time to extraction start time" style="font-size:11px;">Set as Start</button>
+      </div>
+
+      <!-- Output Verification Spectrum (shown after extraction) -->
+      <div id="outSpecWrap" style="display:none; margin-top:14px;">
+        <div class="card-title">
+          <span>Extracted Output Spectrum Verification</span>
+          <span id="outSpecInfo" style="font-family:var(--mono); font-size:11px; color:var(--accent2);"></span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="outCanvas" width="960" height="170"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Extraction Controls & Progress -->
+    <div class="card">
+      <div class="card-title">
+        <span>3. Extraction Settings</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>Center Offset (MHz)</label>
+          <input type="number" id="offsetMHz" value="0" step="0.001">
+        </div>
+        <div class="field">
+          <label>Subband Bandwidth (MHz)</label>
+          <input type="number" id="bwMHz" value="0.8" step="0.001" min="0.001">
+        </div>
+        <div class="field">
+          <label>Output Sample Rate (MHz)</label>
+          <input type="number" id="outRateMHz" value="1.0" step="0.0001" min="0.001">
+        </div>
+        <div class="field">
+          <label>Output Format</label>
+          <select id="outFormat">
+            <option value="cf32">cf32 (float32 IQ)</option>
+            <option value="ci16">ci16 (int16 IQ)</option>
+            <option value="sigmf-cf32">SigMF + cf32 (.sigmf-data/meta)</option>
+            <option value="sigmf-ci16">SigMF + ci16 (.sigmf-data/meta)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="chips" id="ratePresets">
+        <span style="font-size:11px; color:var(--muted); align-self:center;">Quick rates:</span>
+        <span class="chip" data-r="0.048">48k</span>
+        <span class="chip" data-r="0.25">250k</span>
+        <span class="chip" data-r="1.0">1M</span>
+        <span class="chip" data-r="1.536">1.536M</span>
+        <span class="chip" data-r="2.4">2.4M</span>
+        <span class="chip" data-r="4.0">4M</span>
+        <span class="chip" data-r="8.0">8M</span>
+        <span class="chip" data-r="16.0">16M</span>
+      </div>
+
+      <div class="grid-2" style="margin-top:10px;">
+        <div class="field">
+          <label>Start Offset (seconds)</label>
+          <input type="number" id="startSec" value="0" step="0.1" min="0">
+        </div>
+        <div class="field">
+          <label>Duration (seconds)</label>
+          <input type="number" id="durationSec" value="2.0" step="0.1" min="0.001">
+        </div>
+        <div class="field">
+          <label>Gain (dB, optional)</label>
+          <input type="number" id="gainDb" value="0" step="0.5">
+        </div>
+        <div class="field">
+          <label>RF Tuner Freq (MHz, SigMF)</label>
+          <input type="number" id="rfFreqMHz" value="0" step="0.001">
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:10px;">
+        <label>Output File Path (on server)</label>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="outputPath" placeholder="e.g. D:\extracted\subband_ch0.cf32">
+          <button id="btnBrowseOut">Dir...</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px; display:flex; gap:8px;">
+        <button class="success" id="btnExtract" style="flex:1; padding:8px 14px; font-weight:600;">Start Extraction</button>
+        <button class="danger" id="btnCancel" disabled>Cancel</button>
+      </div>
+
+      <!-- Progress -->
+      <div style="margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; font-family:var(--mono); font-size:11px; color:var(--muted);">
+          <span id="progState">Idle</span>
+          <span id="progPct">0.0%</span>
+        </div>
+        <div class="progress-outer"><div class="progress-inner" id="progBar"></div></div>
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; font-family:var(--mono); font-size:11px; color:var(--muted);">
+          <span id="progSpeed">Speed: -</span>
+          <span id="progEta">ETA: -</span>
+          <span id="progSamples">Samples: -</span>
+          <span id="progClips"></span>
+        </div>
+        <div id="progPipeline" style="font-family:var(--mono); font-size:11px; color:#7ee787; margin-top:6px;"></div>
+        <div class="msg" id="extractMsg"></div>
+      </div>
+
+      <div style="margin-top:10px;">
+        <label style="font-size:11px; color:var(--muted);">Equivalent CLI Command</label>
+        <div class="cli-box" id="cliPreview"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Server-side Directory Browser Modal -->
+<div class="modal-bg" id="browseModal">
+  <div class="modal">
+    <div class="modal-hdr">
+      <span id="modalTitle">Browse Server Filesystem</span>
+      <button id="btnCloseModal" style="padding:2px 8px;">&times;</button>
+    </div>
+    <div style="padding:8px 14px; border-bottom:1px solid var(--border); display:flex; gap:6px; align-items:center;">
+      <button id="btnBrowseUp" style="padding:4px 8px;">&uarr; Up</button>
+      <input type="text" id="browsePathInput" style="flex:1;">
+      <button id="btnBrowseGo" style="padding:4px 8px;">Go</button>
+    </div>
+    <div class="modal-body" id="browseList"></div>
+    <div class="modal-ftr">
+      <button id="btnSelectDir" class="primary">Use Current Folder</button>
+      <button id="btnCancelModal">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const state = {
+  channel: 0,
+  totalDuration: 0,
+  chunksLoaded: false,
+  spec: null,          // { sample_rate, psd_db, waterfall_rows, waterfall_bins, waterfall_u8, min_db, max_db }
+  viewMinMHz: -32,
+  viewMaxMHz: 32,
+  dragMode: null,      // 'new' | 'move' | 'left' | 'right' | 'pan'
+  dragStartX: 0,
+  dragAnchorMHz: 0,
+  dragOrigOffset: 0,
+  dragOrigBw: 0,
+  dragOrigViewMin: -32,
+  dragOrigViewMax: 32,
+  browseTarget: 'input',
+  browseCurrentPath: '',
+  browseParentPath: '',
+  isWindows: false,
+  pollTimer: null,
+  lastJobId: 0
+};
+
+// Precompute 256-entry Viridis-like colormap for waterfall
+const COLORMAP = (() => {
+  const stops = [
+    [0.00, 10, 14, 30],
+    [0.25, 32, 58, 128],
+    [0.50, 18, 138, 152],
+    [0.75, 118, 204, 82],
+    [0.92, 245, 224, 58],
+    [1.00, 255, 255, 235]
+  ];
+  const lut = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let s0 = stops[0], s1 = stops[stops.length - 1];
+    for (let k = 0; k < stops.length - 1; k++) {
+      if (t >= stops[k][0] && t <= stops[k + 1][0]) { s0 = stops[k]; s1 = stops[k + 1]; break; }
+    }
+    const f = (s1[0] === s0[0]) ? 0 : (t - s0[0]) / (s1[0] - s0[0]);
+    lut[i * 3]     = Math.round(s0[1] + f * (s1[1] - s0[1]));
+    lut[i * 3 + 1] = Math.round(s0[2] + f * (s1[2] - s0[2]));
+    lut[i * 3 + 2] = Math.round(s0[3] + f * (s1[3] - s0[3]));
+  }
+  return lut;
+})();
+
+function fmtBytes(b) {
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GiB';
+  if (b >= 1048576) return (b / 1048576).toFixed(2) + ' MiB';
+  if (b >= 1024) return (b / 1024).toFixed(1) + ' KiB';
+  return b + ' B';
+}
+
+function showMsg(elId, text, isErr) {
+  const el = $(elId);
+  if (!text) { el.className = 'msg'; el.textContent = ''; return; }
+  el.className = 'msg ' + (isErr ? 'err' : 'ok');
+  el.textContent = text;
+}
+
+function updateCliPreview() {
+  const inp = $('inputPath').value.trim() || '<input_dir>';
+  const pat = $('inputPattern').value.trim();
+  const fs = $('inputFsMHz').value.trim() || '64';
+  const off = $('offsetMHz').value.trim() || '0';
+  const bw = $('bwMHz').value.trim() || '0.8';
+  const rate = $('outRateMHz').value.trim() || '1';
+  const start = $('startSec').value.trim() || '0';
+  const dur = $('durationSec').value.trim() || '2';
+  const fmt = $('outFormat').value;
+  const gain = parseFloat($('gainDb').value) || 0;
+  const rf = parseFloat($('rfFreqMHz').value) || 0;
+  const out = $('outputPath').value.trim() || '<output_file>';
+  const exe = state.isWindows ? 'sig_extract.exe' : './sig_extract';
+  let cmd = `${exe} --input "${inp}"`;
+  if (pat) cmd += ` --pattern "${pat}"`;
+  if (parseFloat(fs) !== 64) cmd += ` --fs ${fs}M`;
+  cmd += ` --channel ${state.channel} --offset ${off}M --bw ${bw}M --rate ${rate}M --start ${start} --duration ${dur} --format ${fmt}`;
+  if (gain !== 0) cmd += ` --gain-db ${gain}`;
+  if (rf !== 0) cmd += ` --rf-freq ${rf}M`;
+  cmd += ` --output "${out}"`;
+  $('cliPreview').textContent = cmd;
+}
+
+async function apiGet(url) {
+  const r = await fetch(url);
+  return await r.json();
+}
+async function apiPost(url, payload) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  return await r.json();
+}
+
+// Init info
+(async () => {
+  try {
+    const info = await apiGet('/api/info');
+    if (info.ok) {
+      state.isWindows = !!info.is_windows;
+      if (info.default_input_dir) {
+        $('inputPath').value = info.default_input_dir;
+        loadChunks();
+      }
+    }
+  } catch (e) {}
+  updateCliPreview();
+  drawSpectrum();
+})();
+
+// Load & Inspect Chunks
+async function loadChunks() {
+  showMsg('inputMsg', '', false);
+  const input_path = $('inputPath').value.trim();
+  if (!input_path) { showMsg('inputMsg', 'Please enter or browse to a chunk directory or file.', true); return; }
+  const input_sample_rate = (parseFloat($('inputFsMHz').value) || 64) * 1e6;
+  const pattern = $('inputPattern').value.trim();
+  $('btnLoadChunks').disabled = true;
+  try {
+    const res = await apiPost('/api/inspect', { input_path, pattern, input_sample_rate });
+    if (!res.ok) {
+      showMsg('inputMsg', res.error || 'Failed to inspect chunks.', true);
+      return;
+    }
+    state.chunksLoaded = true;
+    state.totalDuration = res.total_duration_sec;
+    const halfMHz = (input_sample_rate / 1e6) * 0.5;
+    state.viewMinMHz = -halfMHz;
+    state.viewMaxMHz = halfMHz;
+
+    $('sumStatus').textContent = 'Ready';
+    $('sumCount').textContent = res.chunk_count;
+    $('sumSize').textContent = fmtBytes(res.total_bytes);
+    $('sumDur').textContent = res.total_duration_sec.toFixed(3) + ' s';
+    $('sumAlignWrap').innerHTML = res.unaligned_chunks > 0
+      ? `<span class="badge badge-warn">${res.unaligned_chunks} unaligned chunk(s) &rarr; seamless stitching active</span>`
+      : `<span class="badge badge-ok">All chunks 12B-aligned</span>`;
+
+    const cl = $('chunkList');
+    cl.innerHTML = res.chunks.map((c, i) =>
+      `<div class="chunk-row"><span>[${i}] ${c.name}</span><span>${fmtBytes(c.size_bytes)} ${c.aligned_12 ? '' : '(stitched)'}</span></div>`
+    ).join('');
+
+    $('timeSlider').max = Math.max(0.01, res.total_duration_sec).toFixed(3);
+    $('timeSlider').value = 0;
+    $('previewTime').value = 0;
+
+    if (!$('outputPath').value.trim()) {
+      const sep = state.isWindows ? '\\' : '/';
+      const base = input_path.replace(/[\\/]+$/, '');
+      $('outputPath').value = base + sep + 'extracted_ch0.cf32';
+    }
+    updateCliPreview();
+    await refreshSpectrum();
+  } catch (e) {
+    showMsg('inputMsg', 'Network error: ' + e.message, true);
+  } finally {
+    $('btnLoadChunks').disabled = false;
+  }
+}
+
+async function refreshSpectrum() {
+  if (!state.chunksLoaded) return;
+  const input_path = $('inputPath').value.trim();
+  const pattern = $('inputPattern').value.trim();
+  const input_sample_rate = (parseFloat($('inputFsMHz').value) || 64) * 1e6;
+  const start_sec = parseFloat($('previewTime').value) || 0;
+  const fft_size = parseInt($('fftSize').value, 10) || 4096;
+
+  $('btnRefreshSpec').disabled = true;
+  try {
+    const res = await apiPost('/api/spectrum', {
+      input_path, pattern,
+      channel: state.channel,
+      input_sample_rate,
+      start_sec,
+      fft_size,
+      num_rows: 48,
+      psd_bins: 1024,
+      wf_bins: 512
+    });
+    if (!res.ok) {
+      showMsg('inputMsg', res.error || 'Spectrum error.', true);
+      return;
+    }
+    // Decode base64 waterfall
+    const binStr = atob(res.waterfall_b64 || '');
+    const u8 = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) u8[i] = binStr.charCodeAt(i);
+    res.waterfall_u8 = u8;
+    state.spec = res;
+    drawSpectrum();
+  } catch (e) {
+    showMsg('inputMsg', 'Spectrum fetch failed: ' + e.message, true);
+  } finally {
+    $('btnRefreshSpec').disabled = false;
+  }
+}
+
+// Canvas coordinate mapping
+const PAD_L = 52, PAD_R = 14, PAD_T = 14, PSD_H = 225, GAP_Y = 26, WF_H = 165;
+
+function freqToX(fMHz, W) {
+  const plotW = W - PAD_L - PAD_R;
+  return PAD_L + ((fMHz - state.viewMinMHz) / (state.viewMaxMHz - state.viewMinMHz)) * plotW;
+}
+function xToFreq(x, W) {
+  const plotW = W - PAD_L - PAD_R;
+  return state.viewMinMHz + ((x - PAD_L) / plotW) * (state.viewMaxMHz - state.viewMinMHz);
+}
+
+function drawSpectrum() {
+  const canvas = $('specCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const plotW = W - PAD_L - PAD_R;
+  const wfY = PAD_T + PSD_H + GAP_Y;
+
+  ctx.fillStyle = '#070a0f';
+  ctx.fillRect(0, 0, W, H);
+
+  const fsMHz = state.spec ? (state.spec.sample_rate / 1e6) : (parseFloat($('inputFsMHz').value) || 64);
+  const fullMin = -fsMHz * 0.5, fullMax = fsMHz * 0.5;
+  const minDb = state.spec ? state.spec.min_db : -120;
+  const maxDb = state.spec ? state.spec.max_db : 0;
+
+  // Grid for PSD
+  ctx.strokeStyle = '#1d2430';
+  ctx.lineWidth = 1;
+  ctx.font = '11px monospace';
+  ctx.fillStyle = '#8b949e';
+
+  const dbTicks = 5;
+  for (let i = 0; i <= dbTicks; i++) {
+    const db = maxDb - (i / dbTicks) * (maxDb - minDb);
+    const y = PAD_T + (i / dbTicks) * PSD_H;
+    ctx.beginPath(); ctx.moveTo(PAD_L, y); ctx.lineTo(PAD_L + plotW, y); ctx.stroke();
+    ctx.textAlign = 'right';
+    ctx.fillText(db.toFixed(0), PAD_L - 6, y + 4);
+  }
+
+  const freqTicks = 8;
+  for (let i = 0; i <= freqTicks; i++) {
+    const f = state.viewMinMHz + (i / freqTicks) * (state.viewMaxMHz - state.viewMinMHz);
+    const x = PAD_L + (i / freqTicks) * plotW;
+    ctx.beginPath(); ctx.moveTo(x, PAD_T); ctx.lineTo(x, PAD_T + PSD_H); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillText(f.toFixed(2) + ' M', x, PAD_T + PSD_H + 15);
+  }
+
+  // Draw PSD trace & Waterfall if available
+  if (state.spec && state.spec.psd_db && state.spec.psd_db.length > 0) {
+    const psd = state.spec.psd_db;
+    const N = psd.length;
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(PAD_L, PAD_T, plotW, PSD_H); ctx.clip();
+
+    // Filled area under PSD
+    ctx.beginPath();
+    let started = false;
+    for (let px = 0; px <= plotW; px++) {
+      const f = xToFreq(PAD_L + px, W);
+      const frac = (f - fullMin) / (fullMax - fullMin);
+      if (frac < 0 || frac >= 1) continue;
+      const idx = Math.min(N - 1, Math.max(0, Math.floor(frac * N)));
+      const db = psd[idx];
+      const y = PAD_T + Math.min(1, Math.max(0, (maxDb - db) / (maxDb - minDb))) * PSD_H;
+      if (!started) { ctx.moveTo(PAD_L + px, y); started = true; }
+      else ctx.lineTo(PAD_L + px, y);
+    }
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.lineTo(PAD_L + plotW, PAD_T + PSD_H);
+    ctx.lineTo(PAD_L, PAD_T + PSD_H);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.fill();
+    ctx.restore();
+
+    // Waterfall bitmap
+    const rows = state.spec.waterfall_rows;
+    const cols = state.spec.waterfall_bins;
+    const u8 = state.spec.waterfall_u8;
+    if (rows > 0 && cols > 0 && u8.length >= rows * cols) {
+      const img = ctx.createImageData(plotW, WF_H);
+      const d = img.data;
+      for (let py = 0; py < WF_H; py++) {
+        const r = Math.min(rows - 1, Math.floor((py / WF_H) * rows));
+        const rowOff = r * cols;
+        for (let px = 0; px < plotW; px++) {
+          const f = xToFreq(PAD_L + px, W);
+          const frac = (f - fullMin) / (fullMax - fullMin);
+          let val = 0;
+          if (frac >= 0 && frac < 1) {
+            const c = Math.min(cols - 1, Math.floor(frac * cols));
+            val = u8[rowOff + c];
+          }
+          const di = (py * plotW + px) * 4;
+          d[di]     = COLORMAP[val * 3];
+          d[di + 1] = COLORMAP[val * 3 + 1];
+          d[di + 2] = COLORMAP[val * 3 + 2];
+          d[di + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, PAD_L, wfY);
+    }
+  } else {
+    ctx.fillStyle = '#485260';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Load a chunk directory above to display the 64 MHz spectrum & waterfall', PAD_L + plotW / 2, PAD_T + PSD_H / 2);
+  }
+
+  // Draw selected subband overlay (passband + output Nyquist envelope)
+  const offMHz = parseFloat($('offsetMHz').value) || 0;
+  const bwMHz = Math.max(0.001, parseFloat($('bwMHz').value) || 0.8);
+  const outRateMHz = Math.max(0.001, parseFloat($('outRateMHz').value) || 1.0);
+
+  const xNyqL = freqToX(offMHz - outRateMHz * 0.5, W);
+  const xNyqR = freqToX(offMHz + outRateMHz * 0.5, W);
+  const xL = freqToX(offMHz - bwMHz * 0.5, W);
+  const xR = freqToX(offMHz + bwMHz * 0.5, W);
+  const xC = freqToX(offMHz, W);
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(PAD_L, PAD_T, plotW, PSD_H + GAP_Y + WF_H); ctx.clip();
+
+  // Outer output-rate Nyquist box (subtle dashed)
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+  ctx.fillRect(xNyqL, PAD_T, Math.max(1, xNyqR - xNyqL), PSD_H);
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(xNyqL, PAD_T); ctx.lineTo(xNyqL, PAD_T + PSD_H);
+  ctx.moveTo(xNyqR, PAD_T); ctx.lineTo(xNyqR, PAD_T + PSD_H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Passband box (amber/green highlight across both PSD & waterfall)
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+  ctx.fillRect(xL, PAD_T, Math.max(2, xR - xL), PSD_H);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+  ctx.fillRect(xL, wfY, Math.max(2, xR - xL), WF_H);
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(xL, PAD_T); ctx.lineTo(xL, PAD_T + PSD_H);
+  ctx.moveTo(xR, PAD_T); ctx.lineTo(xR, PAD_T + PSD_H);
+  ctx.moveTo(xL, wfY); ctx.lineTo(xL, wfY + WF_H);
+  ctx.moveTo(xR, wfY); ctx.lineTo(xR, wfY + WF_H);
+  ctx.stroke();
+
+  // Center frequency line
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(xC, PAD_T); ctx.lineTo(xC, wfY + WF_H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Borders
+  ctx.strokeStyle = '#30363d';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(PAD_L, PAD_T, plotW, PSD_H);
+  ctx.strokeRect(PAD_L, wfY, plotW, WF_H);
+
+  // Axis labels
+  ctx.fillStyle = '#8b949e';
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('dBFS', 4, PAD_T + 10);
+  ctx.fillText('WF', 14, wfY + 14);
+
+  $('hudBand').textContent = `Band: ${offMHz >= 0 ? '+' : ''}${offMHz.toFixed(4)} MHz | BW: ${bwMHz.toFixed(4)} MHz | Fs_out: ${outRateMHz.toFixed(4)} MHz`;
+}
+
+// Mouse interaction on spectrum canvas
+function getCanvasCoords(evt) {
+  const c = $('specCanvas');
+  const rect = c.getBoundingClientRect();
+  return {
+    x: (evt.clientX - rect.left) * (c.width / rect.width),
+    y: (evt.clientY - rect.top) * (c.height / rect.height)
+  };
+}
+
+$('specCanvas').addEventListener('mousedown', (evt) => {
+  const { x } = getCanvasCoords(evt);
+  const W = $('specCanvas').width;
+  if (x < PAD_L || x > W - PAD_R) return;
+
+  const offMHz = parseFloat($('offsetMHz').value) || 0;
+  const bwMHz = Math.max(0.001, parseFloat($('bwMHz').value) || 0.8);
+  const xL = freqToX(offMHz - bwMHz * 0.5, W);
+  const xR = freqToX(offMHz + bwMHz * 0.5, W);
+  const f = xToFreq(x, W);
+
+  state.dragStartX = x;
+  state.dragAnchorMHz = f;
+  state.dragOrigOffset = offMHz;
+  state.dragOrigBw = bwMHz;
+  state.dragOrigViewMin = state.viewMinMHz;
+  state.dragOrigViewMax = state.viewMaxMHz;
+
+  if (evt.shiftKey || evt.button === 1) {
+    state.dragMode = 'pan';
+  } else if (Math.abs(x - xL) < 8) {
+    state.dragMode = 'left';
+  } else if (Math.abs(x - xR) < 8) {
+    state.dragMode = 'right';
+  } else if (x > xL && x < xR) {
+    state.dragMode = 'move';
+  } else {
+    state.dragMode = 'new';
+  }
+});
+
+window.addEventListener('mousemove', (evt) => {
+  const c = $('specCanvas');
+  const { x, y } = getCanvasCoords(evt);
+  const W = c.width;
+  const fsMHz = (parseFloat($('inputFsMHz').value) || 64);
+  const halfFs = fsMHz * 0.5;
+
+  if (x >= PAD_L && x <= W - PAD_R && y >= 0 && y <= c.height) {
+    const f = xToFreq(x, W);
+    $('hudCursor').textContent = `Cursor: ${f >= 0 ? '+' : ''}${f.toFixed(4)} MHz  (Shift+drag to pan, wheel to zoom)`;
+  }
+
+  if (!state.dragMode) return;
+
+  const f = Math.max(-halfFs, Math.min(halfFs, xToFreq(x, W)));
+  if (state.dragMode === 'pan') {
+    const span = state.dragOrigViewMax - state.dragOrigViewMin;
+    const df = ((state.dragStartX - x) / (W - PAD_L - PAD_R)) * span;
+    let mn = state.dragOrigViewMin + df;
+    let mx = state.dragOrigViewMax + df;
+    if (mn < -halfFs) { mx += (-halfFs - mn); mn = -halfFs; }
+    if (mx > halfFs)  { mn -= (mx - halfFs);  mx = halfFs; }
+    state.viewMinMHz = mn; state.viewMaxMHz = mx;
+  } else if (state.dragMode === 'new') {
+    const f0 = Math.max(-halfFs, Math.min(halfFs, state.dragAnchorMHz));
+    const center = 0.5 * (f0 + f);
+    const bw = Math.max(0.01, Math.abs(f - f0));
+    $('offsetMHz').value = center.toFixed(4);
+    $('bwMHz').value = bw.toFixed(4);
+    $('outRateMHz').value = Math.min(fsMHz, +(bw * 1.25).toFixed(4));
+  } else if (state.dragMode === 'move') {
+    const df = f - state.dragAnchorMHz;
+    const center = Math.max(-halfFs, Math.min(halfFs, state.dragOrigOffset + df));
+    $('offsetMHz').value = center.toFixed(4);
+  } else if (state.dragMode === 'left') {
+    const rightEdge = state.dragOrigOffset + state.dragOrigBw * 0.5;
+    const leftEdge = Math.min(rightEdge - 0.01, f);
+    const bw = rightEdge - leftEdge;
+    $('offsetMHz').value = (0.5 * (leftEdge + rightEdge)).toFixed(4);
+    $('bwMHz').value = bw.toFixed(4);
+    if (parseFloat($('outRateMHz').value) < bw) $('outRateMHz').value = Math.min(fsMHz, +(bw * 1.25).toFixed(4));
+  } else if (state.dragMode === 'right') {
+    const leftEdge = state.dragOrigOffset - state.dragOrigBw * 0.5;
+    const rightEdge = Math.max(leftEdge + 0.01, f);
+    const bw = rightEdge - leftEdge;
+    $('offsetMHz').value = (0.5 * (leftEdge + rightEdge)).toFixed(4);
+    $('bwMHz').value = bw.toFixed(4);
+    if (parseFloat($('outRateMHz').value) < bw) $('outRateMHz').value = Math.min(fsMHz, +(bw * 1.25).toFixed(4));
+  }
+  updateCliPreview();
+  drawSpectrum();
+});
+
+window.addEventListener('mouseup', () => { state.dragMode = null; });
+
+$('specCanvas').addEventListener('wheel', (evt) => {
+  evt.preventDefault();
+  const { x } = getCanvasCoords(evt);
+  const W = $('specCanvas').width;
+  const fsMHz = parseFloat($('inputFsMHz').value) || 64;
+  const halfFs = fsMHz * 0.5;
+  const cursorF = xToFreq(x, W);
+  const factor = evt.deltaY > 0 ? 1.25 : 0.8;
+  let newSpan = Math.min(fsMHz, Math.max(0.05, (state.viewMaxMHz - state.viewMinMHz) * factor));
+  const rel = (cursorF - state.viewMinMHz) / (state.viewMaxMHz - state.viewMinMHz);
+  let mn = cursorF - rel * newSpan;
+  let mx = mn + newSpan;
+  if (mn < -halfFs) { mx += (-halfFs - mn); mn = -halfFs; }
+  if (mx > halfFs)  { mn -= (mx - halfFs);  mx = halfFs; }
+  state.viewMinMHz = Math.max(-halfFs, mn);
+  state.viewMaxMHz = Math.min(halfFs, mx);
+  drawSpectrum();
+}, { passive: false });
+
+// Channel switcher
+$('chGroup').addEventListener('click', (e) => {
+  if (e.target.tagName !== 'BUTTON') return;
+  state.channel = parseInt(e.target.dataset.ch, 10);
+  $('chGroup').querySelectorAll('button').forEach(b => b.classList.toggle('active', b === e.target));
+  updateCliPreview();
+  refreshSpectrum();
+});
+
+// Rate preset chips
+$('ratePresets').addEventListener('click', (e) => {
+  if (!e.target.classList.contains('chip')) return;
+  const r = parseFloat(e.target.dataset.r);
+  $('outRateMHz').value = r;
+  $('bwMHz').value = +(r * 0.8).toFixed(4);
+  updateCliPreview();
+  drawSpectrum();
+});
+
+// Controls wiring
+$('btnLoadChunks').addEventListener('click', loadChunks);
+$('btnRefreshSpec').addEventListener('click', refreshSpectrum);
+$('fftSize').addEventListener('change', refreshSpectrum);
+$('btnResetZoom').addEventListener('click', () => {
+  const halfFs = (parseFloat($('inputFsMHz').value) || 64) * 0.5;
+  state.viewMinMHz = -halfFs; state.viewMaxMHz = halfFs;
+  drawSpectrum();
+});
+$('timeSlider').addEventListener('input', () => { $('previewTime').value = $('timeSlider').value; });
+$('timeSlider').addEventListener('change', refreshSpectrum);
+$('previewTime').addEventListener('change', () => { $('timeSlider').value = $('previewTime').value; refreshSpectrum(); });
+$('btnCopyStart').addEventListener('click', () => { $('startSec').value = $('previewTime').value; updateCliPreview(); });
+$('btnToggleChunks').addEventListener('click', () => {
+  const cl = $('chunkList');
+  const open = cl.style.display === 'block';
+  cl.style.display = open ? 'none' : 'block';
+  $('btnToggleChunks').textContent = open ? 'Show Chunk List' : 'Hide Chunk List';
+});
+['inputPath','inputPattern','inputFsMHz','offsetMHz','bwMHz','outRateMHz','startSec','durationSec','outFormat','gainDb','rfFreqMHz','outputPath']
+  .forEach(id => $(id).addEventListener('input', () => { updateCliPreview(); drawSpectrum(); }));
+
+// Extraction start / poll / cancel
+async function startExtraction() {
+  showMsg('extractMsg', '', false);
+  const input_path = $('inputPath').value.trim();
+  const output_path = $('outputPath').value.trim();
+  if (!input_path || !output_path) {
+    showMsg('extractMsg', 'Input path and output file path are required.', true);
+    return;
+  }
+
+  const payload = {
+    input_path,
+    pattern: $('inputPattern').value.trim(),
+    input_sample_rate: (parseFloat($('inputFsMHz').value) || 64) * 1e6,
+    channel: state.channel,
+    center_offset_hz: (parseFloat($('offsetMHz').value) || 0) * 1e6,
+    bandwidth_hz: (parseFloat($('bwMHz').value) || 0.8) * 1e6,
+    output_sample_rate: (parseFloat($('outRateMHz').value) || 1.0) * 1e6,
+    start_sec: parseFloat($('startSec').value) || 0,
+    duration_sec: parseFloat($('durationSec').value) || 1.0,
+    format: $('outFormat').value,
+    gain_db: parseFloat($('gainDb').value) || 0,
+    rf_center_freq_hz: (parseFloat($('rfFreqMHz').value) || 0) * 1e6,
+    output_path
+  };
+
+  $('btnExtract').disabled = true;
+  $('btnCancel').disabled = false;
+  $('outSpecWrap').style.display = 'none';
+  try {
+    const res = await apiPost('/api/extract', payload);
+    if (!res.ok) {
+      showMsg('extractMsg', res.error || 'Failed to start extraction.', true);
+      $('btnExtract').disabled = false;
+      $('btnCancel').disabled = true;
+      return;
+    }
+    state.lastJobId = res.job_id;
+    $('progPipeline').textContent = 'Pipeline: ' + res.pipeline;
+    $('progState').textContent = 'Running...';
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(pollStatus, 200);
+  } catch (e) {
+    showMsg('extractMsg', 'Request failed: ' + e.message, true);
+    $('btnExtract').disabled = false;
+    $('btnCancel').disabled = true;
+  }
+}
+
+async function pollStatus() {
+  try {
+    const s = await apiGet('/api/status');
+    if (!s.ok) return;
+    $('progBar').style.width = s.percent.toFixed(1) + '%';
+    $('progPct').textContent = s.percent.toFixed(1) + '%';
+    $('progSpeed').textContent = 'Speed: ' + s.throughput_mb_s.toFixed(1) + ' MB/s';
+    $('progEta').textContent = s.running ? ('ETA: ' + s.eta_sec.toFixed(1) + ' s') : ('Elapsed: ' + s.elapsed_sec.toFixed(2) + ' s');
+    $('progSamples').textContent = `Samples: ${s.out_samples_written.toLocaleString()} / ${s.target_out_samples.toLocaleString()}`;
+    $('progClips').textContent = s.clipped_samples > 0 ? `Clipped: ${s.clipped_samples}` : '';
+    if (s.pipeline) $('progPipeline').textContent = 'Pipeline: ' + s.pipeline;
+
+    if (!s.running && s.done) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+      $('btnExtract').disabled = false;
+      $('btnCancel').disabled = true;
+      if (s.success) {
+        $('progState').textContent = 'Completed';
+        let info = `Saved: ${s.data_path}`;
+        if (s.meta_path) info += ` + ${s.meta_path}`;
+        showMsg('extractMsg', info, false);
+        loadOutputSpectrum();
+      } else {
+        $('progState').textContent = 'Failed / Cancelled';
+        showMsg('extractMsg', s.error || 'Extraction failed.', true);
+      }
+    }
+  } catch (e) {}
+}
+
+async function loadOutputSpectrum() {
+  try {
+    const res = await apiGet('/api/output_spectrum');
+    if (!res.ok) return;
+    $('outSpecWrap').style.display = 'block';
+    $('outSpecInfo').textContent = `Fs_out = ${(res.sample_rate / 1e6).toFixed(4)} MSPS`;
+    const c = $('outCanvas');
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    const pL = 52, pR = 14, pT = 12, pB = 22;
+    const pW = W - pL - pR, pH = H - pT - pB;
+
+    ctx.fillStyle = '#070a0f'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#1d2430'; ctx.font = '11px monospace'; ctx.fillStyle = '#8b949e';
+
+    for (let i = 0; i <= 4; i++) {
+      const db = res.max_db - (i / 4) * (res.max_db - res.min_db);
+      const y = pT + (i / 4) * pH;
+      ctx.beginPath(); ctx.moveTo(pL, y); ctx.lineTo(pL + pW, y); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText(db.toFixed(0), pL - 6, y + 4);
+    }
+    const halfK = (res.sample_rate / 1e3) * 0.5;
+    for (let i = 0; i <= 4; i++) {
+      const f = -halfK + (i / 4) * (2 * halfK);
+      const x = pL + (i / 4) * pW;
+      ctx.beginPath(); ctx.moveTo(x, pT); ctx.lineTo(x, pT + pH); ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillText(halfK >= 1000 ? (f / 1000).toFixed(3) + ' M' : f.toFixed(1) + ' k', x, pT + pH + 15);
+    }
+
+    const psd = res.psd_db;
+    ctx.beginPath();
+    for (let i = 0; i < psd.length; i++) {
+      const x = pL + (i / (psd.length - 1)) * pW;
+      const y = pT + Math.min(1, Math.max(0, (res.max_db - psd[i]) / (res.max_db - res.min_db))) * pH;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = '#30363d'; ctx.strokeRect(pL, pT, pW, pH);
+  } catch (e) {}
+}
+
+$('btnExtract').addEventListener('click', startExtraction);
+$('btnCancel').addEventListener('click', () => apiPost('/api/cancel', {}));
+
+// Directory Browser Modal
+async function openBrowse(target) {
+  state.browseTarget = target;
+  $('modalTitle').textContent = target === 'input' ? 'Select Input Chunk Folder or File' : 'Select Output Folder';
+  $('browseModal').classList.add('open');
+  const startPath = target === 'input' ? $('inputPath').value.trim() : '';
+  await browseTo(startPath);
+}
+
+async function browseTo(path) {
+  try {
+    const res = await apiGet('/api/browse?path=' + encodeURIComponent(path || ''));
+    if (!res.ok) {
+      if (path) return browseTo('');
+      return;
+    }
+    state.browseCurrentPath = res.path;
+    state.browseParentPath = res.parent;
+    $('browsePathInput').value = res.path;
+    const list = $('browseList');
+    if (res.entries.length === 0) {
+      list.innerHTML = '<div style="color:var(--muted); padding:8px;">(Empty directory)</div>';
+      return;
+    }
+    list.innerHTML = res.entries.map(e =>
+      `<div class="dir-item ${e.is_dir ? 'folder' : ''}" data-path="${e.path.replace(/"/g, '&quot;')}" data-dir="${e.is_dir ? '1' : '0'}">
+        <span>${e.is_dir ? '[DIR] ' : ''}${e.name}</span>
+        <span style="color:var(--muted);">${e.is_dir ? '' : fmtBytes(e.size)}</span>
+      </div>`
+    ).join('');
+  } catch (e) {}
+}
+
+$('browseList').addEventListener('click', (e) => {
+  const row = e.target.closest('.dir-item');
+  if (!row) return;
+  const p = row.dataset.path;
+  if (row.dataset.dir === '1') {
+    browseTo(p);
+  } else if (state.browseTarget === 'input') {
+    $('inputPath').value = p;
+    $('browseModal').classList.remove('open');
+    loadChunks();
+  }
+});
+
+$('btnBrowseInput').addEventListener('click', () => openBrowse('input'));
+$('btnBrowseOut').addEventListener('click', () => openBrowse('output'));
+$('btnBrowseUp').addEventListener('click', () => browseTo(state.browseParentPath));
+$('btnBrowseGo').addEventListener('click', () => browseTo($('browsePathInput').value.trim()));
+$('btnCloseModal').addEventListener('click', () => $('browseModal').classList.remove('open'));
+$('btnCancelModal').addEventListener('click', () => $('browseModal').classList.remove('open'));
+$('btnSelectDir').addEventListener('click', () => {
+  const p = state.browseCurrentPath;
+  if (p) {
+    if (state.browseTarget === 'input') {
+      $('inputPath').value = p;
+      loadChunks();
+    } else {
+      const sep = state.isWindows ? '\\' : '/';
+      const clean = p.replace(/[\\/]+$/, '');
+      $('outputPath').value = clean + sep + `extracted_ch${state.channel}.${$('outFormat').value.includes('ci16') ? 'ci16' : 'cf32'}`;
+      updateCliPreview();
+    }
+  }
+  $('browseModal').classList.remove('open');
+});
+</script>
+</body>
+</html>
