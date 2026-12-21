@@ -1,3 +1,4 @@
+#include "channelizer.hpp"
 #include "web_server.hpp"
 
 #include "chunk_reader.hpp"
@@ -219,6 +220,7 @@ struct JobState {
     uint64_t job_id = 0;
     std::string error;
     std::string pipeline_summary;
+    bool channelize = false;
     std::string data_path;
     std::string meta_path;
     std::string output_format_str;
@@ -458,10 +460,15 @@ HttpResponse handle_extract(const std::string& body) {
     // Validate DSP plan upfront before starting background thread
     DspPipeline test_pipe;
     std::string err;
-    if (!test_pipe.init(dsp_cfg, err)) {
+    const bool channelize = obj.get_bool("channelize");
+    PipelinePlan plan;
+    if (channelize) {
+        if (!plan_channelizer(dsp_cfg, plan, err)) return json_error(400, err);
+        dsp_cfg.output_sample_rate = 200000;
+    } else if (!test_pipe.init(dsp_cfg, err)) {
         return json_error(400, err);
     }
-    const PipelinePlan plan = test_pipe.plan();
+    if (!channelize) plan = test_pipe.plan();
 
     {
         std::lock_guard<std::mutex> lk(g_job.mtx);
@@ -477,6 +484,7 @@ HttpResponse handle_extract(const std::string& body) {
         g_job.job_id++;
         g_job.error.clear();
         g_job.pipeline_summary = plan.summary;
+        g_job.channelize = channelize;
         g_job.data_path.clear();
         g_job.meta_path.clear();
         g_job.output_format = out_cfg.format;
@@ -486,12 +494,19 @@ HttpResponse handle_extract(const std::string& body) {
         g_job.progress.target_out_samples = plan.target_out_samples;
         g_job.cancel_flag.store(false);
 
-        g_job.worker = std::thread([paths, dsp_cfg, out_cfg, plan]() {
+        g_job.worker = std::thread([paths, dsp_cfg, out_cfg, plan, channelize]() {
             OutputWriter writer;
             std::string run_err;
-            bool ok = writer.open(out_cfg, dsp_cfg, run_err);
             ExtractProgress final_stats;
-            if (ok) {
+            auto progress = [](const ExtractProgress& p) {
+                std::lock_guard<std::mutex> lock(g_job.mtx);
+                g_job.progress = p;
+            };
+            bool ok;
+            if (channelize) {
+                ok = run_channelizer(paths, dsp_cfg, out_cfg, &g_job.cancel_flag,
+                                     progress, final_stats, run_err);
+            } else if ((ok = writer.open(out_cfg, dsp_cfg, run_err))) {
                 {
                     std::lock_guard<std::mutex> lk2(g_job.mtx);
                     g_job.data_path = writer.data_path().string();
@@ -502,10 +517,7 @@ HttpResponse handle_extract(const std::string& body) {
                     dsp_cfg,
                     writer,
                     &g_job.cancel_flag,
-                    [](const ExtractProgress& p) {
-                        std::lock_guard<std::mutex> lk2(g_job.mtx);
-                        g_job.progress = p;
-                    },
+                    progress,
                     final_stats,
                     run_err);
                 if (ok) {
@@ -521,6 +533,10 @@ HttpResponse handle_extract(const std::string& body) {
             g_job.ok = ok;
             if (ok) {
                 g_job.progress = final_stats;
+                if (channelize) {
+                    g_job.data_path = out_cfg.output_path.string();
+                    g_job.meta_path = (out_cfg.output_path / "channels.csv").string();
+                }
             } else {
                 g_job.error = run_err;
             }
@@ -539,6 +555,7 @@ HttpResponse handle_status() {
     oss << std::fixed << std::setprecision(3);
     oss << "{\"ok\":true,"
         << "\"job_id\":" << g_job.job_id << ","
+        << "\"channelize\":" << (g_job.channelize ? "true" : "false") << ","
         << "\"running\":" << (g_job.running ? "true" : "false") << ","
         << "\"done\":" << (g_job.done ? "true" : "false") << ","
         << "\"success\":" << (g_job.ok ? "true" : "false") << ","
@@ -572,7 +589,7 @@ HttpResponse handle_output_spectrum(const std::string& query) {
     double fs = 0.0;
     {
         std::lock_guard<std::mutex> lk(g_job.mtx);
-        if (!g_job.done || !g_job.ok || g_job.data_path.empty()) {
+        if (!g_job.done || !g_job.ok || g_job.channelize || g_job.data_path.empty()) {
             return json_error(400, "No completed output file available to preview.");
         }
         data_path = g_job.data_path;

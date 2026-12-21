@@ -1,3 +1,4 @@
+#include "channelizer.hpp"
 #include "chunk_reader.hpp"
 #include "dsp_pipeline.hpp"
 #include "output_writer.hpp"
@@ -418,6 +419,56 @@ bool test_ddc_integer_and_fractional_extraction(const fs::path& tmp_root) {
     return true;
 }
 
+bool test_channelizer(const fs::path& root) {
+    constexpr int start = 6431, count = 1200;
+    constexpr double offset = 275000;
+    std::vector<int16_t> frames((start + count * 320 + 6000) * 6);
+    for (size_t i = 0; i < frames.size()/6; ++i) {
+        const double t = (static_cast<double>(i) - start) / 64e6;
+        // A positive bin with residual modulation, plus a wrapped negative bin.
+        auto x = std::polar(8192., kTwoPi * (offset + 625000) * t)
+               + std::polar(4096., kTwoPi * (offset - 32000000) * t);
+        frames[i*6+4] = std::lround(x.real());
+        frames[i*6+5] = std::lround(x.imag());
+    }
+    std::vector<fs::path> paths;
+    CHECK(write_split_chunks(root / "pfb_input", frames, {17777, 2012345}, paths), "Input");
+    DspConfig cfg;
+    cfg.channel = 2;
+    cfg.center_offset_hz = offset;
+    cfg.start_sec = start / 64e6;
+    cfg.duration_sec = count / 200000.;
+    cfg.gain_linear = 2;
+    OutputConfig out;
+    out.output_path = root / "bank";
+    ExtractProgress stats;
+    std::string err;
+    CHECK(run_channelizer(paths, cfg, out, nullptr, {}, stats, err), err);
+    CHECK(stats.out_samples_written == count && stats.percent == 100, "Progress");
+    for (int k = 0; k < 320; ++k) {
+        auto file = out.output_path / ("ch_" + std::to_string(k+1000).substr(1) + ".cf32");
+        CHECK(fs::file_size(file) == count * 8, "Unexpected channel length");
+        std::ifstream in(file, std::ios::binary);
+        for (int n = 0; n < count; ++n) {
+            std::complex<float> sample;
+            in.read(reinterpret_cast<char*>(&sample), sizeof(sample));
+            auto expected = k == 163 ? std::polar(0.5, kTwoPi*n/8)
+                                     : std::complex<double>(k == 0 ? 0.25 : 0);
+            CHECK(in && std::abs(std::complex<double>(sample)-expected) < 0.00015,
+                  "Incorrect amplitude, phase or isolation in bin " + std::to_string(k));
+        }
+    }
+    std::ifstream csv(out.output_path / "channels.csv");
+    std::string line;
+    for (int i = 0; i <= 320; ++i) CHECK(std::getline(csv, line), "Missing channel row");
+    CHECK(line == "319,-31925000,-31925000,200000,ch_319.cf32", "Grid wrap");
+    CHECK(!run_channelizer(paths, cfg, out, nullptr, {}, stats, err), "Existing folder");
+    cfg.input_sample_rate = 32e6;
+    PipelinePlan plan;
+    CHECK(!plan_channelizer(cfg, plan, err), "Invalid input rate");
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -426,6 +477,7 @@ int main() {
     fs::remove_all(tmp_root, ec);
 
     bool ok = true;
+    ok = ok && test_channelizer(tmp_root);
     ok = ok && test_unaligned_chunks_and_seek(tmp_root);
     ok = ok && test_ddc_integer_and_fractional_extraction(tmp_root);
 

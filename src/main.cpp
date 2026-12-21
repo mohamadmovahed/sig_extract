@@ -1,3 +1,4 @@
+#include "channelizer.hpp"
 #include "chunk_reader.hpp"
 #include "dsp_pipeline.hpp"
 #include "output_writer.hpp"
@@ -54,6 +55,7 @@ void print_usage(const char* argv0) {
         << "  --input, -i <path>      Chunk directory or single file\n"
         << "  --files <f1> <f2> ...   Explicit ordered list of chunk files\n"
         << "  --pattern <glob>        Filename wildcard filter when --input is a directory (e.g. \"*.bin\")\n"
+        << "  --channelize            Split 64 MSPS into 320 x 200 kHz. --output is a new directory.\n"
         << "  --inspect               Show detected chunks, sizes, alignment, and total duration\n"
         << "  --fs <freq>             Per-channel input sample rate (default: 64M)\n"
         << "  --channel, -c <0|1|2>   Channel index to extract (default: 0)\n"
@@ -93,6 +95,7 @@ int main(int argc, char** argv) {
     std::string fmt_str = "cf32";
     bool force_sigmf = false;
     double gain_db = 0.0;
+    bool channelize = false;
     bool has_rate = false;
     bool has_duration = false;
 
@@ -115,6 +118,8 @@ int main(int argc, char** argv) {
             web_opts.host = need_val(arg);
         } else if (arg == "--port") {
             web_opts.port = static_cast<uint16_t>(std::stoi(need_val(arg)));
+        } else if (arg == "--channelize") {
+            channelize = true;
         } else if (arg == "--inspect") {
             inspect_mode = true;
         } else if (arg == "--input" || arg == "-i") {
@@ -213,8 +218,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (!has_rate || !has_duration || out_cfg.output_path.empty()) {
-        std::cerr << "Error: CLI extraction requires --rate, --duration, and --output.\n";
+    if ((!channelize && !has_rate) || !has_duration || out_cfg.output_path.empty()) {
+        std::cerr << "Error: CLI extraction requires --rate or --channelize, --duration, and --output.\n";
         print_usage(argv[0]);
         return 1;
     }
@@ -225,6 +230,29 @@ int main(int argc, char** argv) {
     }
     if (force_sigmf) out_cfg.write_sigmf = true;
     dsp_cfg.gain_linear = static_cast<float>(std::pow(10.0, gain_db / 20.0));
+    if (channelize) {
+        if (has_rate || dsp_cfg.bandwidth_hz != 0) {
+            std::cerr << "Channelizer spacing and rate are fixed. Omit --rate and --bw.\n";
+            return 1;
+        }
+        std::signal(SIGINT, cli_sig_handler);
+        std::signal(SIGTERM, cli_sig_handler);
+        ExtractProgress stats;
+        std::string error;
+        if (!run_channelizer(chunks, dsp_cfg, out_cfg, &g_cli_cancel,
+                [](const ExtractProgress& p) {
+                    std::cout << "\rChannelizing " << std::fixed << std::setprecision(1)
+                              << p.percent << "%  " << p.throughput_mb_s << " MB/s" << std::flush;
+                }, stats, error)) {
+            std::cerr << "\n" << error << "\n";
+            return 1;
+        }
+        std::cout << "\n320 channels, " << stats.out_samples_written << " samples each, "
+                  << stats.clipped_samples << " clipped components. Map: "
+                  << (out_cfg.output_path / "channels.csv") << "\n";
+        return 0;
+    }
+
 
     DspPipeline plan_check;
     std::string err;

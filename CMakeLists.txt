@@ -30,6 +30,7 @@ add_custom_target(embed_web_ui DEPENDS "${WEB_EMBED_HEADER}")
 add_library(sig_extract_core STATIC
     src/chunk_reader.cpp
     src/dsp_pipeline.cpp
+    src/channelizer.cpp
     src/output_writer.cpp
     src/spectrum.cpp
 )

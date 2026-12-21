@@ -108,7 +108,7 @@
   .cli-box {
     font-family: var(--mono); font-size: 11px; background: var(--bg); color: #a5d6ff;
     border: 1px solid var(--border); border-radius: 5px; padding: 8px;
-    word-break: break-all; margin-top: 6px;
+    overflow-wrap: anywhere; margin-top: 6px;
   }
   .msg { padding: 8px 10px; border-radius: 5px; margin-top: 8px; font-size: 12px; display: none; }
   .msg.err { display: block; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
@@ -146,25 +146,53 @@
   }
   .dir-item:hover { background: var(--panel2); }
   .dir-item.folder { color: var(--accent); font-weight: 600; }
+
+  :root { --bg:#09111c; --panel:#101d2c; --panel2:#1a2b3e; --border:#293e54;
+    --text:#edf5ff; --muted:#a0b4cb; --accent:#78caff; --accent2:#50dec9; }
+  header { padding:15px max(20px, calc((100% - 1420px)/2)); background:#0c1725; }
+  header h1 { font-size:19px; letter-spacing:-.4px; gap:11px; }
+  .instrument { font:11px var(--mono); letter-spacing:1.6px; color:var(--muted); }
+  .container { padding:20px; gap:18px; }
+  .card { padding:18px; border-radius:12px; min-width:0; box-shadow:0 6px 20px #0002; }
+  .card-title { font-size:16px; text-transform:none; letter-spacing:0; color:var(--text);
+    flex-wrap:wrap; gap:10px; margin-bottom:16px; }
+  .card-title > div, .canvas-hud, .scrubber { flex-wrap:wrap; }
+  .field label { font-size:12px; }
+  input[type=text], input[type=number], select, button { min-width:0; padding:9px 10px; border-radius:7px; }
+  input:focus, select:focus { box-shadow:0 0 0 3px #78caff24; }
+  button.success { background:var(--accent2); color:#062b2a; border:0; min-height:40px; }
+  button.success:hover:not(:disabled) { background:#7cebd7; }
+  button.primary, .btn-group button.active { background:#1966aa; border-color:#3686cb; }
+  .modes { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; background:var(--bg);
+    border-radius:9px; margin-bottom:16px; }
+  .modes button { background:transparent; color:var(--muted); border:1px solid transparent; }
+  .modes [aria-pressed=true] { background:#183941; color:var(--accent2); border-color:#2c716e; }
+  #bankInfo { border-left:3px solid var(--accent2); padding:10px 12px; margin-bottom:14px;
+    background:#102e36; color:#c6e8ed; line-height:1.65; }
+  #bankInfo strong { display:block; color:var(--accent2); }
+  #bankSize { font-family:var(--mono); }
+  [hidden] { display:none !important; }
+  @media(max-width:600px) {
+    .container { padding:10px; } .card { padding:12px; } .instrument { display:none; }
+    .modes button { font-size:12px; padding:8px 2px; }
+    .grid-2 { grid-template-columns:repeat(2,minmax(0,1fr)); } .grid-2 .field { min-width:0; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>
-    <span>sig_extract</span>
-    <span class="badge">3-Ch 64 MSPS Interleaved ci16</span>
-    <span class="badge badge-ok">VOLK + FFTW3f</span>
-  </h1>
-  <div style="font-family: var(--mono); font-size: 11px; color: var(--muted);">
-    Seamless multi-chunk stitching &bull; Fractional resampling &bull; cf32 / ci16 / SigMF
-  </div>
+  <h1><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+    <rect width="34" height="34" rx="9" fill="#50dec9"/>
+    <path d="M6 17h3l3-7 4 15 4-19 3 14 2-3h3" stroke="#092327" stroke-width="2" fill="none" stroke-linejoin="round"/>
+  </svg>sig_extract</h1>
+  <span class="instrument">IQ PROCESSING &nbsp; / &nbsp; 3 INPUTS · CI16</span>
 </header>
 
 <div class="container">
   <!-- Input Chunk Source -->
   <div class="card">
     <div class="card-title">
-      <span>1. Input Chunk Files</span>
+      <span>Capture source</span>
       <button id="btnToggleChunks" style="font-size:11px; padding:2px 8px;">Show Chunk List</button>
     </div>
     <div class="row">
@@ -204,7 +232,7 @@
     <!-- Left: Interactive Spectrum + Waterfall -->
     <div class="card">
       <div class="card-title">
-        <span>2. Interactive Spectrum &amp; Subband Selector</span>
+        <span>Spectrum &amp; waterfall</span>
         <div style="display:flex; gap:8px; align-items:center;">
           <div class="btn-group" id="chGroup">
             <button data-ch="0" class="active">Ch 0</button>
@@ -258,12 +286,21 @@
     <!-- Right: Extraction Controls & Progress -->
     <div class="card">
       <div class="card-title">
-        <span>3. Extraction Settings</span>
+        <span>Extraction</span>
       </div>
 
+      <div class="modes" role="group" aria-label="Extraction mode">
+        <button id="singleMode" aria-pressed="true">Single subband</button>
+        <button id="bankMode" aria-pressed="false">200 kHz channelizer</button>
+      </div>
+      <div id="bankInfo" hidden>
+        <strong>320 channels · 200 kS/s each</strong>
+        Click the spectrum or enter the center of channel 160. Channels wrap at ±32 MHz.
+        <div id="bankSize"></div>
+      </div>
       <div class="grid-2">
         <div class="field">
-          <label>Center Offset (MHz)</label>
+          <label id="offsetLabel" for="offsetMHz">Center Offset (MHz)</label>
           <input type="number" id="offsetMHz" value="0" step="0.001">
         </div>
         <div class="field">
@@ -317,10 +354,10 @@
       </div>
 
       <div class="field" style="margin-top:10px;">
-        <label>Output File Path (on server)</label>
+        <label id="pathLabel" for="outputPath">Output File Path (on server)</label>
         <div style="display:flex; gap:6px;">
           <input type="text" id="outputPath" placeholder="e.g. D:\extracted\subband_ch0.cf32">
-          <button id="btnBrowseOut">Dir...</button>
+          <button id="btnBrowseOut">Browse</button>
         </div>
       </div>
 
@@ -455,6 +492,37 @@ function showMsg(elId, text, isErr) {
   el.textContent = text;
 }
 
+function isBank() {
+  return $('bankMode').getAttribute('aria-pressed') === 'true';
+}
+
+const outputPaths = ['', ''];
+function defaultName() {
+  return isBank() ? `channels_ch${state.channel}` : `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
+}
+
+function setMode(bank) {
+  if (bank === isBank()) return;
+  const path = $('outputPath').value;
+  outputPaths[+isBank()] = path;
+  $('bankMode').setAttribute('aria-pressed', String(bank));
+  $('singleMode').setAttribute('aria-pressed', String(!bank));
+  $('bankInfo').hidden = !bank;
+  $('ratePresets').hidden = bank;
+  for (const id of ['bwMHz','outRateMHz']) $(id).parentElement.hidden = bank;
+  $('offsetLabel').textContent = bank ? 'Channel 160 center (MHz)' : 'Center offset (MHz)';
+  $('pathLabel').textContent = bank ? 'New output directory on server' : 'Output file on server';
+  $('outputPath').placeholder = bank ? 'New folder for 320 files and channels.csv' : 'Output file path';
+  $('outputPath').value = outputPaths[+bank] || (path && path.replace(/[^\\/]*$/, defaultName()));
+  if (!bank && $('outputPath').value) $('outputPath').value = applyFormatSuffix($('outputPath').value, $('outFormat').value);
+  $('btnExtract').textContent = bank ? 'Export 320 channels' : 'Start extraction';
+  $('hudCursor').textContent = bank ? 'Click to tune channel 160' : 'Drag to select a subband';
+  updateCliPreview();
+  drawSpectrum();
+}
+$('singleMode').onclick = () => setMode(false);
+$('bankMode').onclick = () => setMode(true);
+
 function updateCliPreview() {
   const inp = $('inputPath').value.trim() || '<input_dir>';
   const pat = $('inputPattern').value.trim();
@@ -467,12 +535,18 @@ function updateCliPreview() {
   const fmt = $('outFormat').value;
   const gain = parseFloat($('gainDb').value) || 0;
   const rf = parseFloat($('rfFreqMHz').value) || 0;
-  const out = $('outputPath').value.trim() || '<output_file>';
+  const out = $('outputPath').value.trim() || (isBank() ? '<new_directory>' : '<output_file>');
+  if (isBank()) {
+    const bytes = 64e6 * Number(dur) * (fmt.includes('ci16') ? 4 : 8);
+    $('bankSize').textContent = Number(fs) === 64 ? 'Estimated IQ data · ' + fmtBytes(bytes) : 'Set input rate to 64 MHz';
+  }
   const exe = state.isWindows ? 'sig_extract.exe' : './sig_extract';
   let cmd = `${exe} --input "${inp}"`;
   if (pat) cmd += ` --pattern "${pat}"`;
   if (parseFloat(fs) !== 64) cmd += ` --fs ${fs}M`;
-  cmd += ` --channel ${state.channel} --offset ${off}M --bw ${bw}M --rate ${rate}M --start ${start} --duration ${dur} --format ${fmt}`;
+  cmd += ` --channel ${state.channel} --offset ${off}M`;
+  cmd += isBank() ? ' --channelize' : ` --bw ${bw}M --rate ${rate}M`;
+  cmd += ` --start ${start} --duration ${dur} --format ${fmt}`;
   if (gain !== 0) cmd += ` --gain-db ${gain}`;
   if (rf !== 0) cmd += ` --rf-freq ${rf}M`;
   cmd += ` --output "${out}"`;
@@ -548,7 +622,7 @@ async function loadChunks() {
     if (!$('outputPath').value.trim()) {
       const sep = state.isWindows ? '\\' : '/';
       const base = input_path.replace(/[\\/]+$/, '');
-      $('outputPath').value = base + sep + `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
+      $('outputPath').value = base + sep + defaultName();
     }
     updateCliPreview();
     await refreshSpectrum();
@@ -727,40 +801,52 @@ function drawSpectrum() {
   ctx.save();
   ctx.beginPath(); ctx.rect(PAD_L, PAD_T, plotW, PSD_H + GAP_Y + WF_H); ctx.clip();
 
-  // Outer output-rate Nyquist box (subtle dashed)
-  ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
-  ctx.fillRect(xNyqL, PAD_T, Math.max(1, xNyqR - xNyqL), PSD_H);
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(xNyqL, PAD_T); ctx.lineTo(xNyqL, PAD_T + PSD_H);
-  ctx.moveTo(xNyqR, PAD_T); ctx.lineTo(xNyqR, PAD_T + PSD_H);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  if (isBank()) {
+    const spacing = freqToX(0.2, W) - freqToX(0, W);
+    ctx.fillStyle = '#50dec938';
+    for (let k = -160; k < 160; k++) {
+      const edge = ((offMHz + k * 0.2 - 0.1 + 160) % 64) - 32;
+      if (spacing >= 5 || k % 10 === 0)
+        ctx.fillRect(freqToX(edge, W), PAD_T, 1, wfY + WF_H - PAD_T);
+    }
+    ctx.fillStyle = '#50dec9';
+    ctx.fillRect(xC - 1, PAD_T, 2, wfY + WF_H - PAD_T);
+  } else {
+    // Outer output-rate Nyquist box (subtle dashed)
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+    ctx.fillRect(xNyqL, PAD_T, Math.max(1, xNyqR - xNyqL), PSD_H);
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(xNyqL, PAD_T); ctx.lineTo(xNyqL, PAD_T + PSD_H);
+    ctx.moveTo(xNyqR, PAD_T); ctx.lineTo(xNyqR, PAD_T + PSD_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-  // Passband box (amber/green highlight across both PSD & waterfall)
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
-  ctx.fillRect(xL, PAD_T, Math.max(2, xR - xL), PSD_H);
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
-  ctx.fillRect(xL, wfY, Math.max(2, xR - xL), WF_H);
+    // Passband box (amber/green highlight across both PSD & waterfall)
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+    ctx.fillRect(xL, PAD_T, Math.max(2, xR - xL), PSD_H);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+    ctx.fillRect(xL, wfY, Math.max(2, xR - xL), WF_H);
 
-  ctx.strokeStyle = '#f59e0b';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(xL, PAD_T); ctx.lineTo(xL, PAD_T + PSD_H);
-  ctx.moveTo(xR, PAD_T); ctx.lineTo(xR, PAD_T + PSD_H);
-  ctx.moveTo(xL, wfY); ctx.lineTo(xL, wfY + WF_H);
-  ctx.moveTo(xR, wfY); ctx.lineTo(xR, wfY + WF_H);
-  ctx.stroke();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(xL, PAD_T); ctx.lineTo(xL, PAD_T + PSD_H);
+    ctx.moveTo(xR, PAD_T); ctx.lineTo(xR, PAD_T + PSD_H);
+    ctx.moveTo(xL, wfY); ctx.lineTo(xL, wfY + WF_H);
+    ctx.moveTo(xR, wfY); ctx.lineTo(xR, wfY + WF_H);
+    ctx.stroke();
 
-  // Center frequency line
-  ctx.strokeStyle = '#ef4444';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
-  ctx.beginPath();
-  ctx.moveTo(xC, PAD_T); ctx.lineTo(xC, wfY + WF_H);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    // Center frequency line
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(xC, PAD_T); ctx.lineTo(xC, wfY + WF_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.restore();
 
   // Borders
@@ -781,7 +867,7 @@ function drawSpectrum() {
     const rbwHz = state.spec.sample_rate / state.spec.fft_size;
     rbwTxt = ' | RBW: ' + (rbwHz >= 1000 ? (rbwHz / 1000).toFixed(2) + ' kHz' : rbwHz.toFixed(1) + ' Hz');
   }
-  $('hudBand').textContent = `Band: ${offMHz >= 0 ? '+' : ''}${offMHz.toFixed(4)} MHz | BW: ${bwMHz.toFixed(4)} MHz | Fs_out: ${outRateMHz.toFixed(4)} MHz${rbwTxt}`;
+  $('hudBand').textContent = isBank() ? `Ch 160 · ${offMHz.toFixed(5)} MHz · 200 kHz spacing${rbwTxt}` : `Band: ${offMHz >= 0 ? '+' : ''}${offMHz.toFixed(4)} MHz | BW: ${bwMHz.toFixed(4)} MHz | Fs_out: ${outRateMHz.toFixed(4)} MHz${rbwTxt}`;
 }
 
 // Mouse interaction on spectrum canvas
@@ -814,6 +900,10 @@ $('specCanvas').addEventListener('mousedown', (evt) => {
 
   if (evt.shiftKey || evt.button === 1) {
     state.dragMode = 'pan';
+  } else if (isBank()) {
+    $('offsetMHz').value = f.toFixed(6);
+    updateCliPreview();
+    drawSpectrum();
   } else if (Math.abs(x - xL) < 8) {
     state.dragMode = 'left';
   } else if (Math.abs(x - xR) < 8) {
@@ -943,7 +1033,7 @@ $('btnToggleChunks').addEventListener('click', () => {
 });
 $('outFormat').addEventListener('change', () => {
   const cur = $('outputPath').value.trim();
-  if (cur) {
+  if (cur && !isBank()) {
     $('outputPath').value = applyFormatSuffix(cur, $('outFormat').value);
   }
   updateCliPreview();
@@ -957,11 +1047,18 @@ async function startExtraction() {
   const input_path = $('inputPath').value.trim();
   const output_path = $('outputPath').value.trim();
   if (!input_path || !output_path) {
-    showMsg('extractMsg', 'Input path and output file path are required.', true);
+    showMsg('extractMsg', 'Input and output paths are required.', true);
     return;
   }
 
+  if (isBank() && (Number($('inputFsMHz').value) !== 64 ||
+      !($('durationSec').valueAsNumber > 0) || !($('startSec').valueAsNumber >= 0) ||
+      !(Math.abs($('offsetMHz').valueAsNumber) <= 32))) {
+    showMsg('extractMsg', 'Use 64 MHz input, a center within ±32 MHz, nonnegative start and positive duration.', true);
+    return;
+  }
   const payload = {
+    channelize: isBank(),
     input_path,
     pattern: $('inputPattern').value.trim(),
     input_sample_rate: (parseFloat($('inputFsMHz').value) || 64) * 1e6,
@@ -1008,7 +1105,7 @@ async function pollStatus() {
     $('progPct').textContent = s.percent.toFixed(1) + '%';
     $('progSpeed').textContent = 'Speed: ' + s.throughput_mb_s.toFixed(1) + ' MB/s';
     $('progEta').textContent = s.running ? ('ETA: ' + s.eta_sec.toFixed(1) + ' s') : ('Elapsed: ' + s.elapsed_sec.toFixed(2) + ' s');
-    $('progSamples').textContent = `Samples: ${s.out_samples_written.toLocaleString()} / ${s.target_out_samples.toLocaleString()}`;
+    $('progSamples').textContent = `Samples${s.channelize ? " per channel" : ""}: ${s.out_samples_written.toLocaleString()} / ${s.target_out_samples.toLocaleString()}`;
     $('progClips').textContent = s.clipped_samples > 0 ? `Clipped: ${s.clipped_samples}` : '';
     if (s.pipeline) $('progPipeline').textContent = 'Pipeline: ' + s.pipeline;
 
@@ -1022,7 +1119,7 @@ async function pollStatus() {
         let info = `Saved: ${s.data_path}`;
         if (s.meta_path) info += ` + ${s.meta_path}`;
         showMsg('extractMsg', info, false);
-        loadOutputSpectrum();
+        if (!s.channelize) loadOutputSpectrum();
       } else {
         $('progState').textContent = 'Failed / Cancelled';
         showMsg('extractMsg', s.error || 'Extraction failed.', true);
@@ -1138,7 +1235,7 @@ $('btnSelectDir').addEventListener('click', () => {
     } else {
       const sep = state.isWindows ? '\\' : '/';
       const clean = p.replace(/[\\/]+$/, '');
-      $('outputPath').value = clean + sep + `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
+      $('outputPath').value = clean + sep + defaultName();
       updateCliPreview();
     }
   }

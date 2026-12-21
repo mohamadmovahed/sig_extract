@@ -175,8 +175,7 @@ bool OutputWriter::open(const OutputConfig& out_cfg, const DspConfig& dsp_cfg, s
         return false;
     }
 
-    // Large write buffer (2 MB) for high-speed streaming
-    std::setvbuf(fp_, nullptr, _IOFBF, 2 * 1024 * 1024);
+    std::setvbuf(fp_, nullptr, _IOFBF, out_cfg.buffer_bytes);
     return true;
 }
 

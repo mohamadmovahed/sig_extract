@@ -22,6 +22,7 @@ struct OutputConfig {
     bool write_sigmf = false;
     double rf_center_freq_hz = 0.0; // Optional RF tuner frequency for SigMF core:frequency
     std::string description;
+    size_t buffer_bytes = 2 * 1024 * 1024;
 };
 
 // Parse format string: "cf32", "ci16", "sigmf-cf32", "sigmf-ci16" (also accepts underscores)

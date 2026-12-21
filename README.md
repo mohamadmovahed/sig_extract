@@ -29,6 +29,28 @@ No compiler, Python, Node.js, or Visual C++ Redistributable is required on Windo
 
 ---
 
+## Split a 64 MSPS input into 320 channels
+
+In the web UI, load a recording, choose input 0, 1 or 2 and select **200 kHz channelizer**.
+Click the spectrum or enter the center offset in MHz. Set start and duration in seconds,
+choose a **new output directory**, then select **Export 320 channels**.
+
+```bash
+sig_extract --input /data/session --pattern "*.bin" --channel 1 --channelize --offset 100k --start 5.5 --duration 10 --format sigmf-ci16 --output /data/bank01
+```
+
+The 320-point polyphase FFT filter bank produces one complex stream per channel at
+200 kS/s. Channel 160 is centered on the specified offset. Channel k is centered
+at `offset + (k - 160) × 200 kHz`, wrapped into [−32, +32) MHz. With a zero offset
+channel 000 straddles the capture boundary. Use +100 kHz to center the outermost
+channels at ±31.9 MHz. The filter rolls off near each channel edge and reaches
+half amplitude at ±100 kHz. Tune the grid to keep signals of interest near a center.
+
+- Omit `--rate` and `--bw` in this mode. The web API accepts `"channelize": true` on `POST /api/extract`.
+- Start rounds to the nearest input frame. Duration rounds to the nearest output sample per channel. The requested interval must fit in the recording.
+- Files run from `ch_000` through `ch_319`. The completed export includes `channels.csv` with file names, offsets, RF centers (using `--rf-freq`) and rates. SigMF adds one metadata file per stream.
+- Allow 256 MB/s of recording for ci16 or 512 MB/s for cf32. The process opens 320 output files concurrently. Cancellation or write failure can leave partial files. Choose a fresh directory for a retry.
+
 ## CLI Usage Examples
 
 Inspect detected chunks and total duration:
