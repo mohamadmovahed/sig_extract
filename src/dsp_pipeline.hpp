@@ -17,6 +17,8 @@ namespace sig_extract {
 std::mutex& fftw_plan_mutex();
 
 struct DspConfig {
+    int threads = 0; // 0 selects automatically, includes the caller
+    bool portable = false; // Disable custom AVX2 kernels
     double input_sample_rate = 64e6;    // Hz (default 64 MSPS)
     int channel = 0;                    // 0, 1, or 2
     double center_offset_hz = 0.0;      // Hz relative to channel center [-fs/2, +fs/2]
@@ -63,7 +65,7 @@ std::vector<float> design_kaiser_lowpass(
 
 // Stateful multi-stage streaming DSP pipeline:
 //   Interleaved 3-ch ci16 -> Channel Select + ci16->cf32 -> VOLK Phase-Continuous DDC
-//   -> Cascaded VOLK 2x FIR Decimators -> FFTW3f Overlap-Save Channel Filter
+//   -> Cascaded half-band 2x FIR Decimators -> FFTW3f Overlap-Save Channel Filter
 //   -> Optional VOLK Polyphase Arbitrary Fractional Resampler
 class DspPipeline {
 public:

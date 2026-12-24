@@ -442,6 +442,8 @@ HttpResponse handle_extract(const std::string& body) {
     dsp_cfg.bandwidth_hz = obj.get_number("bandwidth_hz", 0.0);
     dsp_cfg.start_sec = obj.get_number("start_sec", 0.0);
     dsp_cfg.duration_sec = obj.get_number("duration_sec", 1.0);
+    dsp_cfg.threads = obj.get_int("threads", 0);
+    dsp_cfg.portable = obj.get_bool("portable");
     const double gain_db = obj.get_number("gain_db", 0.0);
     dsp_cfg.gain_linear = static_cast<float>(std::pow(10.0, gain_db / 20.0));
 

@@ -8,7 +8,7 @@ High-performance subband extractor for **3-channel 64 MSPS interleaved `ci16`** 
 - **High-Speed SIMD DSP (VOLK + FFTW3f):**
   - 2-thread reader/DSP pipeline overlapping disk I/O with processing.
   - Phase-continuous Digital Down-Conversion (DDC) with exact double-precision block re-anchoring (zero drift over hours of 64 MSPS captures).
-  - Cascaded 2:1 VOLK FIR decimators + FFTW3f overlap-save sharp channel filter (>85–95 dB stopband rejection).
+  - Cascaded 2:1 half-band FIR decimators + FFTW3f overlap-save sharp channel filter (>85–95 dB stopband rejection).
   - **Fractional output sample rates** via a 256-phase linearly interpolated Kaiser-sinc VOLK polyphase resampler (automatically bypassed for exact integer divisors of 64 MHz).
 - **Selectable Output Formats:** `cf32`, `ci16` (with optional gain and clip reporting), `sigmf-cf32`, and `sigmf-ci16` (SigMF v1.0.0 `.sigmf-data` + `.sigmf-meta`).
 - **Embedded Web UI (Zero Runtime Dependencies):** Single executable with interactive HTML5 Canvas PSD + waterfall preview, click-and-drag subband selection, server-side folder/drive browser, live progress/throughput/ETA, and output spectrum verification.
@@ -32,7 +32,9 @@ No compiler, Python, Node.js, or Visual C++ Redistributable is required on Windo
 ## Split a 64 MSPS input into 320 channels
 
 In the web UI, load a recording, choose input 0, 1 or 2 and select **200 kHz channelizer**.
-Click the spectrum or enter the center offset in MHz. Set start and duration in seconds,
+Click the spectrum to see the channel number and center frequency below the plot.
+To tune channel 160, enter the offset in MHz or focus its center field and click the spectrum once.
+Set start and duration in seconds,
 choose a **new output directory**, then select **Export 320 channels**.
 
 ```bash
@@ -50,6 +52,20 @@ half amplitude at ±100 kHz. Tune the grid to keep signals of interest near a ce
 - Start rounds to the nearest input frame. Duration rounds to the nearest output sample per channel. The requested interval must fit in the recording.
 - Files run from `ch_000` through `ch_319`. The completed export includes `channels.csv` with file names, offsets, RF centers (using `--rf-freq`) and rates. SigMF adds one metadata file per stream.
 - Allow 256 MB/s of recording for ci16 or 512 MB/s for cf32. The process opens 320 output files concurrently. Cancellation or write failure can leave partial files. Choose a fresh directory for a retry.
+
+## Single-subband acceleration
+
+The portable x64 build selects AVX2 at runtime for input conversion and the
+29-tap half-band filters on supported CPUs. Choose **Portable** or pass
+`--portable` to disable these custom AVX2 kernels. VOLK and FFTW retain their
+own dispatch. No compilation on the destination machine is needed.
+
+**DSP threads** or `--threads auto` uses half the logical CPU count, rounded
+down and limited to 1–4 DSP threads. Use `--threads 1` through `--threads 32`
+to override the limit. The reader runs separately. Only large conversion
+and half-band batches use additional threads. The pipeline summary reports
+the kernel selection and thread limit. The web API accepts integer `threads`
+(0 for auto) and boolean `portable`. These settings do not affect channelization.
 
 ## CLI Usage Examples
 

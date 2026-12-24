@@ -177,6 +177,11 @@
     .modes button { font-size:12px; padding:8px 2px; }
     .grid-2 { grid-template-columns:repeat(2,minmax(0,1fr)); } .grid-2 .field { min-width:0; }
   }
+  #bankLegend { display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:10px; font-size:12px; }
+  #channelReadout { color:#ffc14d; font:600 12px var(--mono); margin-left:auto; }
+  #bankLegend span { display:flex; align-items:center; gap:7px; }
+  #bankLegend span::before { content:""; height:15px; border-left:2px dashed #ffc14d; }
+  #bankLegend span:last-of-type::before { border-left:3px solid #50dec9; }
 </style>
 </head>
 <body>
@@ -264,6 +269,10 @@
         </div>
       </div>
 
+      <div id="bankLegend" hidden>
+        <span id="edgeKey"></span><span>Channel 160 center</span>
+        <output id="channelReadout" aria-live="polite"></output>
+      </div>
       <div class="scrubber">
         <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Preview Time (s):</span>
         <input type="range" id="timeSlider" min="0" max="10" step="0.01" value="0">
@@ -295,7 +304,7 @@
       </div>
       <div id="bankInfo" hidden>
         <strong>320 channels · 200 kS/s each</strong>
-        Click the spectrum or enter the center of channel 160. Channels wrap at ±32 MHz.
+        Click the spectrum to identify a channel. To tune channel 160, select its center field first, then click the spectrum.
         <div id="bankSize"></div>
       </div>
       <div class="grid-2">
@@ -322,6 +331,21 @@
         </div>
       </div>
 
+      <div class="grid-2" id="dspOptions" style="margin-top:10px">
+        <div class="field">
+          <label for="dspThreads">DSP threads</label>
+          <select id="dspThreads">
+            <option value="0">Auto</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="dspSimd">Input and FIR acceleration</label>
+          <select id="dspSimd">
+            <option value="auto">Auto (AVX2 if available)</option>
+            <option value="portable">Portable</option>
+          </select>
+        </div>
+      </div>
       <div class="chips" id="ratePresets">
         <span style="font-size:11px; color:var(--muted); align-self:center;">Quick rates:</span>
         <span class="chip" data-r="0.048">48k</span>
@@ -496,6 +520,7 @@ function isBank() {
   return $('bankMode').getAttribute('aria-pressed') === 'true';
 }
 
+for (let n = 1; n <= 32; ++n) $('dspThreads').add(new Option(String(n), String(n)));
 const outputPaths = ['', ''];
 function defaultName() {
   return isBank() ? `channels_ch${state.channel}` : `extracted_ch${state.channel}` + formatSuffix($('outFormat').value);
@@ -508,7 +533,9 @@ function setMode(bank) {
   $('bankMode').setAttribute('aria-pressed', String(bank));
   $('singleMode').setAttribute('aria-pressed', String(!bank));
   $('bankInfo').hidden = !bank;
+  $('bankLegend').hidden = !bank;
   $('ratePresets').hidden = bank;
+  $('dspOptions').hidden = bank;
   for (const id of ['bwMHz','outRateMHz']) $(id).parentElement.hidden = bank;
   $('offsetLabel').textContent = bank ? 'Channel 160 center (MHz)' : 'Center offset (MHz)';
   $('pathLabel').textContent = bank ? 'New output directory on server' : 'Output file on server';
@@ -516,7 +543,8 @@ function setMode(bank) {
   $('outputPath').value = outputPaths[+bank] || (path && path.replace(/[^\\/]*$/, defaultName()));
   if (!bank && $('outputPath').value) $('outputPath').value = applyFormatSuffix($('outputPath').value, $('outFormat').value);
   $('btnExtract').textContent = bank ? 'Export 320 channels' : 'Start extraction';
-  $('hudCursor').textContent = bank ? 'Click to tune channel 160' : 'Drag to select a subband';
+  $('channelReadout').textContent = '';
+  $('hudCursor').textContent = bank ? 'Click to identify a channel' : 'Drag to select a subband';
   updateCliPreview();
   drawSpectrum();
 }
@@ -546,6 +574,8 @@ function updateCliPreview() {
   if (parseFloat(fs) !== 64) cmd += ` --fs ${fs}M`;
   cmd += ` --channel ${state.channel} --offset ${off}M`;
   cmd += isBank() ? ' --channelize' : ` --bw ${bw}M --rate ${rate}M`;
+  if (!isBank() && +$('dspThreads').value) cmd += ` --threads ${$('dspThreads').value}`;
+  if (!isBank() && $('dspSimd').value === 'portable') cmd += ' --portable';
   cmd += ` --start ${start} --duration ${dur} --format ${fmt}`;
   if (gain !== 0) cmd += ` --gain-db ${gain}`;
   if (rf !== 0) cmd += ` --rf-freq ${rf}M`;
@@ -803,14 +833,50 @@ function drawSpectrum() {
 
   if (isBank()) {
     const spacing = freqToX(0.2, W) - freqToX(0, W);
-    ctx.fillStyle = '#50dec938';
+    // Keep a tick at every edge even when a full line would obscure the trace.
+    const stride = spacing >= 10 ? 1 : spacing >= 5 ? 2 : 5;
+    $('edgeKey').textContent = stride === 1 ? '200 kHz boundaries'
+      : `200 kHz ticks · dashed lines every ${stride * 200} kHz`;
+    const amber = '#ffc14d';
+    ctx.fillStyle = amber;
+    ctx.beginPath();
     for (let k = -160; k < 160; k++) {
       const edge = ((offMHz + k * 0.2 - 0.1 + 160) % 64) - 32;
-      if (spacing >= 5 || k % 10 === 0)
-        ctx.fillRect(freqToX(edge, W), PAD_T, 1, wfY + WF_H - PAD_T);
+      const x = Math.round(freqToX(edge, W));
+      const major = k % stride === 0;
+      const tick = major ? 12 : 6;
+      ctx.fillRect(x, PAD_T, 1, tick);
+      ctx.fillRect(x, wfY + WF_H - tick, 1, tick);
+      if (!major) continue;
+      ctx.moveTo(x + 0.5, PAD_T);
+      ctx.lineTo(x + 0.5, PAD_T + PSD_H);
+      ctx.moveTo(x + 0.5, wfY);
+      ctx.lineTo(x + 0.5, wfY + WF_H);
     }
+    // A dark outline keeps the dashes readable across bright waterfall colors.
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = '#120e08aa';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = amber;
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.fillStyle = '#50dec9';
-    ctx.fillRect(xC - 1, PAD_T, 2, wfY + WF_H - PAD_T);
+    ctx.fillRect(xC - 1, PAD_T, 2, PSD_H);
+    ctx.fillRect(xC - 1, wfY, 2, WF_H);
+    if (spacing >= 48) {
+      ctx.font = 'bold 12px monospace';
+      ctx.textAlign = 'center';
+      for (let k = 0; k < 320; k++) {
+        const center = ((offMHz + (k - 160) * 0.2 + 160) % 64) - 32;
+        const x = freqToX(center, W);
+        if (x < PAD_L + 18 || x > W - PAD_R - 18) continue;
+        ctx.fillStyle = '#09111cee';
+        ctx.fillRect(x - 16, PAD_T + 4, 32, 18);
+        ctx.fillStyle = k === 160 ? '#50dec9' : amber;
+        ctx.fillText(String(k).padStart(3, '0'), x, PAD_T + 17);
+      }
+    }
   } else {
     // Outer output-rate Nyquist box (subtle dashed)
     ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
@@ -880,6 +946,13 @@ function getCanvasCoords(evt) {
   };
 }
 
+$('offsetMHz').addEventListener('focus', () => {
+  if (isBank()) $('channelReadout').textContent = 'Click to tune channel 160';
+});
+$('offsetMHz').addEventListener('blur', () => {
+  $('channelReadout').textContent = '';
+});
+
 $('specCanvas').addEventListener('mousedown', (evt) => {
   const { x } = getCanvasCoords(evt);
   const W = $('specCanvas').width;
@@ -901,9 +974,22 @@ $('specCanvas').addEventListener('mousedown', (evt) => {
   if (evt.shiftKey || evt.button === 1) {
     state.dragMode = 'pan';
   } else if (isBank()) {
-    $('offsetMHz').value = f.toFixed(6);
-    updateCliPreview();
-    drawSpectrum();
+    if (evt.button !== 0) return;
+    // mousedown runs before the browser moves focus away from the field.
+    const field = $('offsetMHz');
+    if (document.activeElement === field) {
+      field.value = f.toFixed(6);
+      field.blur();
+      updateCliPreview();
+      drawSpectrum();
+    } else {
+      // Assign an exact edge to the higher channel and wrap at Nyquist.
+      const bin = Math.floor(((f - offMHz) * 1e6 + 100000) / 200000 + 1e-10);
+      const channel = ((bin + 160) % 320 + 320) % 320;
+      const center = ((offMHz + (channel - 160) * 0.2 + 160) % 64) - 32;
+      $('channelReadout').textContent =
+        `Channel ${String(channel).padStart(3, '0')} · center ${center.toFixed(6)} MHz`;
+    }
   } else if (Math.abs(x - xL) < 8) {
     state.dragMode = 'left';
   } else if (Math.abs(x - xR) < 8) {
@@ -1038,7 +1124,7 @@ $('outFormat').addEventListener('change', () => {
   }
   updateCliPreview();
 });
-['inputPath','inputPattern','inputFsMHz','offsetMHz','bwMHz','outRateMHz','startSec','durationSec','outFormat','gainDb','rfFreqMHz','outputPath']
+['inputPath','inputPattern','inputFsMHz','offsetMHz','bwMHz','outRateMHz','startSec','durationSec','outFormat','gainDb','dspThreads','dspSimd','rfFreqMHz','outputPath']
   .forEach(id => $(id).addEventListener('input', () => { updateCliPreview(); drawSpectrum(); }));
 
 // Extraction start / poll / cancel
@@ -1059,6 +1145,8 @@ async function startExtraction() {
   }
   const payload = {
     channelize: isBank(),
+    threads: +$('dspThreads').value,
+    portable: $('dspSimd').value === 'portable',
     input_path,
     pattern: $('inputPattern').value.trim(),
     input_sample_rate: (parseFloat($('inputFsMHz').value) || 64) * 1e6,

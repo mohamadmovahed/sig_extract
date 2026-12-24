@@ -419,6 +419,34 @@ bool test_ddc_integer_and_fractional_extraction(const fs::path& tmp_root) {
     return true;
 }
 
+// Cross filter history boundaries with short, odd and parallel blocks.
+bool test_parallel_pipeline() {
+    DspConfig cfg;
+    cfg.channel = 2;
+    cfg.center_offset_hz = -3.125e6;
+    cfg.output_sample_rate = 2.4e6;
+    cfg.threads = 1;
+    cfg.portable = true;
+    DspPipeline reference, parallel;
+    std::string err;
+    CHECK(reference.init(cfg, err), err);
+    cfg.threads = 3;
+    cfg.portable = false;
+    CHECK(parallel.init(cfg, err), err);
+    std::vector<std::complex<float>> a, b;
+    for (size_t frames : {1, 2, 27, 28, 29, 262143, 3, 131075, 7, 65539}) {
+        std::vector<int16_t> raw(6 * frames);
+        for (size_t i = 0; i < raw.size(); ++i)
+            raw[i] = static_cast<int16_t>(static_cast<int>((i * 197 + frames) % 65536) - 32768);
+        reference.process_interleaved(raw.data(), frames, a);
+        parallel.process_interleaved(raw.data(), frames, b);
+    }
+    CHECK(!a.empty() && a.size() == b.size(), "Parallel output length");
+    for (size_t i = 0; i < a.size(); ++i)
+        CHECK(std::abs(a[i] - b[i]) < 1e-6f, "Parallel sample mismatch");
+    return true;
+}
+
 bool test_channelizer(const fs::path& root) {
     constexpr int start = 6431, count = 1200;
     constexpr double offset = 275000;
@@ -477,6 +505,7 @@ int main() {
     fs::remove_all(tmp_root, ec);
 
     bool ok = true;
+    ok = ok && test_parallel_pipeline();
     ok = ok && test_channelizer(tmp_root);
     ok = ok && test_unaligned_chunks_and_seek(tmp_root);
     ok = ok && test_ddc_integer_and_fractional_extraction(tmp_root);

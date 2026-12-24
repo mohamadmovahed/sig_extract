@@ -1,3 +1,4 @@
+#include "dsp_kernels.hpp"
 #include "dsp_pipeline.hpp"
 #include "output_writer.hpp"
 
@@ -100,7 +101,7 @@ private:
     size_t size_ = 0;
 };
 
-// Stage A: Fast stateful 2x decimating FIR using VOLK dot-product kernel
+// Stage A: Stateful 2x half-band decimator with a general VOLK fallback
 class FirDecim2Stage {
 public:
     void init(const std::vector<float>& taps) {
@@ -108,6 +109,13 @@ public:
         taps_.resize(L_);
         for (size_t i = 0; i < L_; ++i) {
             taps_.data()[i] = taps[i];
+        }
+        // The windowed sinc has roundoff-sized zeros at even indices except
+        // the center. Check the actual taps before using the specialized loop.
+        halfband29_ = L_ == 29;
+        for (size_t j = 0; halfband29_ && j < 14; ++j) {
+            halfband29_ = taps[j] == taps[28 - j] &&
+                          (j % 2 != 0 || std::abs(taps[j]) < 1e-14f);
         }
         hist_.assign(L_ - 1, std::complex<float>(0.0f, 0.0f));
         phase_ = 0;
@@ -119,15 +127,16 @@ public:
 
     void process(
         const std::complex<float>* in,
-        size_t n,
+        size_t n, kernels::Workers& workers, bool avx2,
         std::vector<std::complex<float>>& out) {
         out.clear();
         if (n == 0) return;
 
         const size_t hist_len = L_ - 1;
-        work_.resize(hist_len + n);
+        const size_t prefix = halfband29_ ? std::min(n, hist_len) : n;
+        work_.resize(hist_len + prefix);
         std::memcpy(work_.data(), hist_.data(), hist_len * sizeof(std::complex<float>));
-        std::memcpy(work_.data() + hist_len, in, n * sizeof(std::complex<float>));
+        std::memcpy(work_.data() + hist_len, in, prefix * sizeof(std::complex<float>));
 
         const size_t est_out = (n > phase_) ? ((n - phase_ + 1) / 2) : 0;
         out.resize(est_out);
@@ -138,17 +147,33 @@ public:
         auto* dst = reinterpret_cast<lv_32fc_t*>(out.data());
         const unsigned int taps_len = static_cast<unsigned int>(L_);
 
-        for (; i < n; i += 2) {
-            volk_32fc_32f_dot_prod_32fc(&dst[out_idx++], src + i, taps_.data(), taps_len);
+        if (halfband29_) {
+            // Only windows straddling a block boundary need the history copy.
+            const size_t head = (prefix + 1 - phase_) / 2;
+            if (head) kernels::halfband(src + phase_, dst, taps_.data(), head, avx2);
+            if (head < est_out) {
+                const auto* first = in + (phase_ + 2*head - hist_len);
+                workers.run(est_out - head, [&](size_t begin, size_t end) {
+                    kernels::halfband(first + 2*begin, dst + head + begin,
+                                      taps_.data(), end - begin, avx2);
+                });
+            }
+            out_idx = est_out;
+            i += 2 * est_out;
+        } else {
+            for (; i < n; i += 2) {
+                volk_32fc_32f_dot_prod_32fc(&dst[out_idx++], src + i, taps_.data(), taps_len);
+            }
         }
         out.resize(out_idx);
         phase_ = i - n;
 
         // Save trailing hist_len samples for next block
-        std::memcpy(hist_.data(), work_.data() + n, hist_len * sizeof(std::complex<float>));
+        std::memcpy(hist_.data(), n >= hist_len ? in + (n - hist_len) : work_.data() + n, hist_len * sizeof(std::complex<float>));
     }
 
 private:
+    bool halfband29_ = false;
     size_t L_ = 0;
     VolkBuffer<float> taps_;
     VolkBuffer<std::complex<float>> work_;
@@ -470,6 +495,8 @@ std::vector<float> design_kaiser_lowpass(
 }
 
 struct DspPipeline::Impl {
+    kernels::Workers workers;
+    bool avx2 = false;
     // DDC state
     bool needs_ddc = false;
     double norm_freq = 0.0; // -center_offset_hz / input_sample_rate
@@ -529,6 +556,15 @@ bool DspPipeline::init(const DspConfig& cfg, std::string& err) {
     impl_ = std::make_unique<Impl>();
     plan_ = PipelinePlan{};
 
+    if (cfg.threads < 0 || cfg.threads > 32) {
+        err = "DSP threads must be auto or 1 to 32.";
+        return false;
+    }
+    const unsigned cpus = std::thread::hardware_concurrency();
+    // Allow room for the reader and avoid splitting small memory-bound jobs.
+    impl_->workers.count = cfg.threads ? cfg.threads : std::clamp(cpus / 2, 1u, 4u);
+    impl_->avx2 = !cfg.portable && kernels::has_avx2();
+
     // 1. DDC setup
     impl_->needs_ddc = std::abs(cfg_.center_offset_hz) > 1e-6;
     impl_->norm_freq = -cfg_.center_offset_hz / cfg_.input_sample_rate;
@@ -540,7 +576,7 @@ bool DspPipeline::init(const DspConfig& cfg, std::string& err) {
     double cur_rate = cfg_.input_sample_rate;
     double total_delay_sec = 0.0;
 
-    // 2x decimation prototype: passband up to 0.125*fs, stopband from 0.375*fs -> >95 dB rejection in 31 taps
+    // 2x decimation prototype: passband up to 0.125*fs, stopband from 0.375*fs -> >95 dB rejection with the half-band prototype
     const std::vector<float> taps_2x = design_kaiser_lowpass(0.25, 0.25, 95.0, 29, 31);
     while (cur_rate >= 4.0 * cfg_.output_sample_rate - 1e-6) {
         FirDecim2Stage st;
@@ -606,7 +642,7 @@ bool DspPipeline::init(const DspConfig& cfg, std::string& err) {
     oss << std::fixed << std::setprecision(4)
         << (cfg_.input_sample_rate / 1e6) << " MSPS -> ";
     if (plan_.num_decim2_stages > 0) {
-        oss << plan_.num_decim2_stages << "x(2:1 VOLK FIR) -> "
+        oss << plan_.num_decim2_stages << "x(2:1 half-band FIR) -> "
             << (plan_.mid_sample_rate / 1e6) << " MSPS -> ";
     }
     if (impl_->use_channel_filter) {
@@ -619,6 +655,8 @@ bool DspPipeline::init(const DspConfig& cfg, std::string& err) {
             << std::setprecision(6) << (plan_.mid_sample_rate / cfg_.output_sample_rate) << ":1)";
     }
     oss << " -> " << std::setprecision(6) << (cfg_.output_sample_rate / 1e6) << " MSPS";
+    oss << " (" << (impl_->avx2 ? "AVX2" : "portable")
+        << ", up to " << impl_->workers.count << " DSP threads)";
     plan_.summary = oss.str();
 
     return true;
@@ -633,14 +671,10 @@ void DspPipeline::process_interleaved(
     impl_->stage0_buf.resize(num_frames);
     std::complex<float>* dst = impl_->stage0_buf.data();
     const int ch_offset = cfg_.channel * 2;
-    constexpr float kScale = 1.0f / 32768.0f;
-
-    for (size_t i = 0; i < num_frames; ++i) {
-        const int16_t* f = interleaved_frames + i * 6 + ch_offset;
-        dst[i] = std::complex<float>(
-            static_cast<float>(f[0]) * kScale,
-            static_cast<float>(f[1]) * kScale);
-    }
+    impl_->workers.run(num_frames, [&](size_t begin, size_t end) {
+        kernels::unpack(interleaved_frames + 6*begin + ch_offset,
+                        dst + begin, end - begin, impl_->avx2);
+    });
 
     process_complex(dst, num_frames, out);
 }
@@ -674,10 +708,10 @@ void DspPipeline::process_complex(
     size_t stage_n = count;
     bool use_ping = true;
 
-    // 2. Cascaded 2x VOLK FIR decimators
+    // 2. Cascaded 2x half-band FIR decimators
     for (auto& st : impl_->decim2_stages) {
         auto& dst_vec = use_ping ? impl_->ping : impl_->pong;
-        st.process(stage_in, stage_n, dst_vec);
+        st.process(stage_in, stage_n, impl_->workers, impl_->avx2, dst_vec);
         stage_in = dst_vec.data();
         stage_n = dst_vec.size();
         use_ping = !use_ping;

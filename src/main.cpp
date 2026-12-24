@@ -66,6 +66,8 @@ void print_usage(const char* argv0) {
         << "  --duration, -d <sec>    Duration to extract in seconds (required in extract mode)\n"
         << "  --format <fmt>          Output format: cf32, ci16, sigmf-cf32, sigmf-ci16 (default: cf32)\n"
         << "  --sigmf                 Also emit SigMF (.sigmf-data + .sigmf-meta)\n"
+        << "  --threads auto|1..32     Single-subband DSP worker limit\n"
+        << "  --portable              Disable custom AVX2 kernels\n"
         << "  --gain-db <dB>          Output gain in dB (default: 0)\n"
         << "  --rf-freq <freq>        Optional RF tuner center frequency for SigMF metadata (default: 0)\n"
         << "  --output, -o <path>     Output file path (or base path when --sigmf is enabled)\n"
@@ -162,6 +164,19 @@ int main(int argc, char** argv) {
             fmt_str = need_val(arg);
         } else if (arg == "--sigmf") {
             force_sigmf = true;
+        } else if (arg == "--threads") {
+            const std::string value = need_val(arg);
+            if (value == "auto") dsp_cfg.threads = 0;
+            else if (!value.empty() && value.size() <= 2 &&
+                     value.find_first_not_of("0123456789") == std::string::npos &&
+                     std::stoi(value) >= 1 && std::stoi(value) <= 32)
+                dsp_cfg.threads = std::stoi(value);
+            else {
+                std::cerr << "Use --threads auto or 1 through 32.\n";
+                return 1;
+            }
+        } else if (arg == "--portable") {
+            dsp_cfg.portable = true;
         } else if (arg == "--gain-db") {
             gain_db = std::stod(need_val(arg));
         } else if (arg == "--rf-freq") {
